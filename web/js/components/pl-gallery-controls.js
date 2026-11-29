@@ -20,9 +20,9 @@ class PlGalleryControls extends HTMLElement {
         
         <div class="col" id="col2">
           <sl-rating id="rating"></sl-rating>
-          <sl-icon-button id="add-keywords" name="tags-fill" disabled>Keywords</sl-icon-button>
+          <sl-icon-button id="add-keywords" class="action-btn normal-action" name="tags-fill" disabled>Keywords</sl-icon-button>
           <sl-icon-button id="private-btn" class="action-btn normal-action" name="lock-fill"></sl-icon-button>
-          <sl-icon-button id="delete-btn" class="action-btn normal-action" name="trash-fill"></sl-icon-button>
+          <sl-icon-button id="delete-btn" class="normal-action" name="trash-fill"></sl-icon-button>
           <sl-icon-button id="restore-btn" class="action-btn trash-action" name="arrow-counterclockwise"></sl-icon-button>
           <sl-icon-button id="cleanup-btn" class="action-btn trash-action" name="x-circle-fill"></sl-icon-button>
           <sl-icon-button id="organize" name="folder-plus">Organize</sl-icon-button>
@@ -34,9 +34,9 @@ class PlGalleryControls extends HTMLElement {
                 <span id="private-label">Private</span>
                 <sl-icon slot="suffix" id="private-menu-icon" name="lock-fill"></sl-icon>
               </sl-menu-item>
-              <sl-menu-item id="delete-menu" class="menu-action normal-action">
-                Delete
-                <sl-icon slot="suffix" name="trash-fill"></sl-icon>
+              <sl-menu-item id="keywords-menu" class="menu-action normal-action" disabled>
+                Keywords
+                <sl-icon slot="suffix" name="tags-fill"></sl-icon>
               </sl-menu-item>
               <sl-menu-item id="restore-menu" class="menu-action trash-action">
                 Restore
@@ -179,7 +179,6 @@ class PlGalleryControls extends HTMLElement {
     let action = evt.detail.item.id.replace('-menu', '');
     switch(action){
       case 'private': this.#handlePrivateToggle(); break;
-      case 'delete':  this.#handleDelete(); break;
       case 'restore': this.#handleRestore(); break;
       case 'cleanup': this.#handleCleanup(); break;
     }

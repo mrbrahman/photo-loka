@@ -63,7 +63,8 @@ sl-icon-button {
   display: none;
 }
 
-/* Mobile: move non-trash actions into menu */
+/* Mobile: move non-trash actions (private, keywords) into the menu. Delete is
+   not an .action-btn, so it stays on the bar. */
 @media (max-width: 640px) {
   :host(:not(.trash-mode)) .action-btn {
     display: none;
