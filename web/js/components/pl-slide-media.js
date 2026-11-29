@@ -26,6 +26,7 @@ class PlSlideMedia extends HTMLElement {
         <div id="actions">
           <sl-rating id="rating"></sl-rating>
           <sl-icon-button id="info" name="info-circle"></sl-icon-button>
+          <sl-icon-button id="trash" name="trash"></sl-icon-button>
           <sl-dropdown>
             <sl-icon-button slot="trigger" name="three-dots-vertical"></sl-icon-button>
             <sl-menu>
@@ -60,6 +61,12 @@ class PlSlideMedia extends HTMLElement {
 
     this.shadowRoot.getElementById('info').addEventListener('click', () => {
       this.dispatchEvent(new Event('pl-info-toggle-requested', {composed: true, bubbles: true}));
+    });
+
+    // The whole #actions bar is hidden in trash mode (see hideActions below),
+    // so the trash button needs no separate mode check here.
+    this.shadowRoot.getElementById('trash').addEventListener('click', () => {
+      this.dispatchEvent(new Event('pl-slide-trash-requested', {composed: true, bubbles: true}));
     });
 
     // this.#setupZoomControls();

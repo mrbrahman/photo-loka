@@ -262,6 +262,8 @@ class PlGallery extends HTMLElement {
       }));
     });
 
+    this.addEventListener('pl-slideshow-trash-requested', this.#handleSlideshowTrashRequested);
+
     this.addEventListener('pl-slideshow-closed', (evt) => {
       evt.stopPropagation();
       this.closeSlideshow(evt.detail.currentItemId);
@@ -568,6 +570,24 @@ class PlGallery extends HTMLElement {
     } catch(err) {
       notify(`<strong>Error</strong>:</br>${err.error?.message || err}`, 'error', -1);
     }
+  }
+
+  // Trash from the slideshow (already confirmed there). Album data arrays are
+  // shared with the slideshow, so the slideshow must be told once they are updated.
+  #handleSlideshowTrashRequested = async (evt) => {
+    evt.stopPropagation();
+    let slideshow = this.shadowRoot.querySelector('pl-slideshow');
+    let ok = false;
+    try {
+      await trashItems(1, [evt.detail.id]);
+      let ids = new Set([evt.detail.id]);
+      for (let album of this.#allAlbums()) album.deleteItemsByIds(ids);
+      ok = true;
+      notify('1 item moved to trash', 'success');
+    } catch(err) {
+      notify(`<strong>Error</strong>:</br>${err.error?.message || err}`, 'error', -1);
+    }
+    slideshow?.finishTrash(ok);
   }
 
   #handleGalleryControlsPrivateToggled = async (evt) => {

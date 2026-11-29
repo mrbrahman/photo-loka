@@ -1,9 +1,10 @@
+import { showConfirmDialog } from "../utils.mjs";
 import sheet from "./styles/pl-slideshow.css" with { type: "css" };
 
 class PlSlideshow extends HTMLElement {
   #data=[]; #startFrom; #buffer=1; #loop=false; #mode='default';
   #startIdx=[0,0]; #slideshowMode=false; #infoPanelOpen=false; #intervalId; #slideDuration=3;
-  #closeWatcher;
+  #closeWatcher; #trashPending=false; #trashTargetId=null;
 
   // TODO
   // slideshow pause button, exit button
@@ -37,8 +38,109 @@ class PlSlideshow extends HTMLElement {
 
     // console.log(this.data)
 
-    if(this.startFrom){
-      this.#startIdx = this.#getIndexOfK(this.data, this.startFrom);
+    this.#paintSlides(this.startFrom);
+
+    // Listen for nav events from pl-slide
+    this.addEventListener('pl-nav-prev', () => this.#prev());
+    this.addEventListener('pl-nav-next', () => this.#next());
+    this.addEventListener('pl-slideshow-close-requested', this.#slideshowClosed);
+
+    this.addEventListener('fullscreenchange', this.#slideshowToggle);
+    this.addEventListener('pl-start-slideshow', ()=>{
+      // if (document.fullscreenElement){
+      //   document.exitFullscreen();
+      // } else {
+        this.requestFullscreen();
+      // }
+    });
+
+    this.addEventListener('pl-info-panel-toggled', (evt) => {
+      // Track info panel state for slideshow nav (next/prev carry it to new slide)
+      this.#infoPanelOpen = evt.detail.open;
+    });
+
+    this.addEventListener('pl-slideshow-video-ended', ()=>{
+      if(this.#slideshowMode && this.shadowRoot.getElementById('slides').querySelector('[data-pos="1"')){
+        this.#startTimer();
+        this.#next();
+      }
+    })
+
+    window.addEventListener('keydown', this.#handleRightArrow);
+    window.addEventListener('keydown', this.#handleLeftArrow);
+    window.addEventListener('keydown', this.#handleInfoKey);
+    window.addEventListener('keydown', this.#handleDeleteKey);
+
+    this.addEventListener('pl-slide-trash-requested', () => this.#requestTrash());
+
+    this.#armCloseWatcher();
+
+    // conditionally enable keyboard nav
+    if(!this.shadowRoot.getElementById('slides').querySelector('[data-pos="-1"]')){
+      window.removeEventListener('keydown', this.#handleLeftArrow);
+    }
+    if(!this.shadowRoot.getElementById('slides').querySelector('[data-pos="1"]')){
+      window.removeEventListener('keydown', this.#handleRightArrow);
+    }
+  }
+
+  #updateActiveSlideNav() {
+    let slide = this.shadowRoot.getElementById('slides').querySelector('[data-pos="0"]');
+    if (!slide) return;
+    slide.hasNext = !!this.shadowRoot.getElementById('slides').querySelector('[data-pos="1"]');
+    slide.hasPrev = !!this.shadowRoot.getElementById('slides').querySelector('[data-pos="-1"]');
+  }
+
+  // The confirm dialog is a separate element, so Escape in it also reaches this
+  // CloseWatcher. Ignore it while the dialog is up (the watcher is single-use,
+  // so re-arm it) so Escape cancels the dialog without closing the slideshow.
+  #armCloseWatcher() {
+    this.#closeWatcher?.destroy();
+    this.#closeWatcher = new CloseWatcher();
+    this.#closeWatcher.onclose = () => {
+      if (this.#trashPending) {
+        this.#armCloseWatcher();
+        return;
+      }
+      this.#slideshowClosed();
+    };
+  }
+
+  #slideshowToggle = () => {
+    if(document.fullscreenElement){
+      this.#slideshowMode = true;
+
+      let slide = this.shadowRoot.getElementById('slides').querySelector('[data-pos="0"]');
+      slide.slideshowMode = true;
+      this.#startTimer();
+
+    } else {
+      this.#slideshowMode = false;
+
+      let slide = this.shadowRoot.getElementById('slides').querySelector('[data-pos="0"]');
+      slide.slideshowMode = false;
+      this.#stopTimer();
+    }
+  }
+
+  #startTimer() {
+    this.#intervalId = setInterval(()=>{
+      if(this.shadowRoot.getElementById('slides').querySelector('[data-pos="1"]')){
+        this.#next()
+      } else {
+        document.exitFullscreen();
+      }
+    }, this.#slideDuration*1000);
+  }
+
+  // Paints the active slide for startFrom (item id) plus `buffer` slides on each
+  // side. Clears any existing slides first, so it is also used to repaint after
+  // an item is removed.
+  #paintSlides(startFrom){
+    this.shadowRoot.getElementById('slides').replaceChildren();
+
+    if(startFrom){
+      this.#startIdx = this.#getIndexOfK(this.data, startFrom);
     }
 
     console.log(`startIdx: ${this.#startIdx}`);
@@ -91,81 +193,6 @@ class PlSlideshow extends HTMLElement {
 
     // Set hasNext/hasPrev on the initial active slide
     this.#updateActiveSlideNav();
-
-    // Listen for nav events from pl-slide
-    this.addEventListener('pl-nav-prev', () => this.#prev());
-    this.addEventListener('pl-nav-next', () => this.#next());
-    this.addEventListener('pl-slideshow-close-requested', this.#slideshowClosed);
-
-    this.addEventListener('fullscreenchange', this.#slideshowToggle);
-    this.addEventListener('pl-start-slideshow', ()=>{
-      // if (document.fullscreenElement){
-      //   document.exitFullscreen();
-      // } else {
-        this.requestFullscreen();
-      // }
-    });
-
-    this.addEventListener('pl-info-panel-toggled', (evt) => {
-      // Track info panel state for slideshow nav (next/prev carry it to new slide)
-      this.#infoPanelOpen = evt.detail.open;
-    });
-
-    this.addEventListener('pl-slideshow-video-ended', ()=>{
-      if(this.#slideshowMode && this.shadowRoot.getElementById('slides').querySelector('[data-pos="1"')){
-        this.#startTimer();
-        this.#next();
-      }
-    })
-
-    window.addEventListener('keydown', this.#handleRightArrow);
-    window.addEventListener('keydown', this.#handleLeftArrow);
-    window.addEventListener('keydown', this.#handleInfoKey);
-
-    this.#closeWatcher = new CloseWatcher();
-    this.#closeWatcher.onclose = () => this.#slideshowClosed();
-
-    // conditionally enable keyboard nav
-    if(!this.shadowRoot.getElementById('slides').querySelector('[data-pos="-1"]')){
-      window.removeEventListener('keydown', this.#handleLeftArrow);
-    }
-    if(!this.shadowRoot.getElementById('slides').querySelector('[data-pos="1"]')){
-      window.removeEventListener('keydown', this.#handleRightArrow);
-    }
-  }
-
-  #updateActiveSlideNav() {
-    let slide = this.shadowRoot.getElementById('slides').querySelector('[data-pos="0"]');
-    if (!slide) return;
-    slide.hasNext = !!this.shadowRoot.getElementById('slides').querySelector('[data-pos="1"]');
-    slide.hasPrev = !!this.shadowRoot.getElementById('slides').querySelector('[data-pos="-1"]');
-  }
-
-  #slideshowToggle = () => {
-    if(document.fullscreenElement){
-      this.#slideshowMode = true;
-
-      let slide = this.shadowRoot.getElementById('slides').querySelector('[data-pos="0"]');
-      slide.slideshowMode = true;
-      this.#startTimer();
-
-    } else {
-      this.#slideshowMode = false;
-
-      let slide = this.shadowRoot.getElementById('slides').querySelector('[data-pos="0"]');
-      slide.slideshowMode = false;
-      this.#stopTimer();
-    }
-  }
-
-  #startTimer() {
-    this.#intervalId = setInterval(()=>{
-      if(this.shadowRoot.getElementById('slides').querySelector('[data-pos="1"]')){
-        this.#next()
-      } else {
-        document.exitFullscreen();
-      }
-    }, this.#slideDuration*1000);
   }
 
   #stopTimer() {
@@ -232,6 +259,15 @@ class PlSlideshow extends HTMLElement {
       let active = this.shadowRoot.querySelector('#slides [data-pos="0"]');
       if (active) active.infoPanelOpen = this.#infoPanelOpen;
     }
+  }
+
+  #handleDeleteKey = (evt) => {
+    if (evt.key !== 'Delete') return;
+    // Ignore while typing, e.g. in the info panel's description field
+    let typing = evt.composedPath().some(el =>
+      el.isContentEditable || /^(INPUT|TEXTAREA|SL-INPUT|SL-TEXTAREA)$/.test(el.tagName));
+    if (typing) return;
+    this.#requestTrash();
   }
 
   #handleLeftArrow = (evt)=>{
@@ -442,10 +478,85 @@ class PlSlideshow extends HTMLElement {
     this.#emitItemChanged();
   }
 
+  // Id of the item that should become active once the current one is gone:
+  // the next item, else the previous one, else null (it was the only item).
+  #neighbourId() {
+    let active = this.shadowRoot.getElementById('slides').querySelector('[data-pos="0"]');
+    if (!active) return null;
+    let idx = active.dataset.idx.split(',').map(Number);
+    let n = this.#nextIdx(idx) ?? this.#prevIdx(idx);
+    return n ? this.data[n[0]].items[n[1]].data.id : null;
+  }
+
+  // Asks for confirmation, then emits pl-slideshow-trash-requested. The parent
+  // (pl-gallery) does the API call, removes the item from the shared album
+  // data and then calls finishTrash().
+  async #requestTrash() {
+    // No dialog while auto-playing: it would not show over the fullscreen element
+    if (this.#mode === 'trash' || this.#slideshowMode || this.#trashPending) return;
+    let id = this.#getCurrentItemId();
+    if (!id) return;
+
+    this.#trashPending = true;
+    let choice = await showConfirmDialog(
+      'Move to trash',
+      'Move this item to trash?',
+      'Move to trash',
+      'Cancel'
+    );
+    if (choice !== 1) {
+      this.#trashPending = false;
+      return;
+    }
+
+    this.#trashTargetId = this.#neighbourId();
+    this.dispatchEvent(new CustomEvent('pl-slideshow-trash-requested', {
+      composed: true, bubbles: true,
+      detail: { id }
+    }));
+  }
+
+  // Called by the parent once it has handled pl-slideshow-trash-requested.
+  // ok=true: the item is trashed and already removed from this.data's album
+  // arrays (they are shared with the gallery), so repaint around the neighbour.
+  finishTrash(ok) {
+    let target = this.#trashTargetId;
+    this.#trashTargetId = null;
+    this.#trashPending = false;
+    if (!ok) return;
+
+    // Albums emptied by the removal must not stay in the list
+    this.#data = this.#data.filter(a => a.items.length > 0);
+
+    if (!target || this.#data.length == 0) {
+      // Nothing left to show
+      this.dispatchEvent(new CustomEvent('pl-slideshow-closed', {
+        composed: true, bubbles: true,
+        detail: { currentItemId: null }
+      }));
+      return;
+    }
+
+    this.#paintSlides(target);
+    if (this.#infoPanelOpen) {
+      this.shadowRoot.querySelector('#slides [data-pos="0"]').infoPanelOpen = true;
+    }
+
+    // keep keyboard nav in sync with the new neighbours
+    let slides = this.shadowRoot.getElementById('slides');
+    window.removeEventListener('keydown', this.#handleLeftArrow);
+    window.removeEventListener('keydown', this.#handleRightArrow);
+    if (slides.querySelector('[data-pos="-1"]')) window.addEventListener('keydown', this.#handleLeftArrow);
+    if (slides.querySelector('[data-pos="1"]')) window.addEventListener('keydown', this.#handleRightArrow);
+
+    this.#emitItemChanged();
+  }
+
   disconnectedCallback() {
     window.removeEventListener('keydown', this.#handleRightArrow);
     window.removeEventListener('keydown', this.#handleLeftArrow);
     window.removeEventListener('keydown', this.#handleInfoKey);
+    window.removeEventListener('keydown', this.#handleDeleteKey);
     this.#closeWatcher?.destroy();
   }
 
