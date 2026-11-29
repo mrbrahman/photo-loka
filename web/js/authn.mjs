@@ -81,7 +81,12 @@ export function getUserInfo() {
   try {
     const payload = token.split('.')[1];
     const decoded = JSON.parse(atob(payload));
-    return { userId: decoded.userId, username: decoded.username, role: decoded.role };
+    return {
+      userId: decoded.userId,
+      username: decoded.username,
+      role: decoded.role,
+      mustChangePassword: decoded.mcp === true
+    };
   } catch (e) {
     return null;
   }
@@ -89,6 +94,30 @@ export function getUserInfo() {
 
 export function isAdmin() {
   return getUserInfo()?.role === 'admin';
+}
+
+// True while the user must pick a new password (new account or admin reset).
+export function mustChangePassword() {
+  return getUserInfo()?.mustChangePassword === true;
+}
+
+// Replace the caller's password. On success the server ends every other
+// session and returns a fresh token for this one.
+export async function changePassword(currentPassword, newPassword) {
+  const response = await authenticatedFetch('/api/me/password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword })
+  });
+
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error.error?.message || 'Failed to change password');
+  }
+
+  const data = await response.json();
+  setToken(data.accessToken);
+  return data.user;
 }
 
 // Fetch wrapper that adds auth header and handles 401
@@ -113,6 +142,15 @@ export async function authenticatedFetch(url, options = {}) {
     } catch (err) {
       clearToken();
       throw new Error('Session expired');
+    }
+  }
+
+  // The account is blocked for a reason the page should react to (router.mjs
+  // listens): a forced password change, or the account was disabled.
+  if (response.status === 403) {
+    const code = await response.clone().json().then(b => b.error?.code).catch(() => null);
+    if (code === 'PASSWORD_CHANGE_REQUIRED' || code === 'ACCOUNT_DISABLED') {
+      window.dispatchEvent(new CustomEvent('pl-auth-blocked', { detail: { code } }));
     }
   }
 

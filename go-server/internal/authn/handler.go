@@ -33,32 +33,18 @@ func login(c *gin.Context) {
 		return
 	}
 
-	tokenPair, err := auth.Login(body.Username, body.Password)
+	tokenPair, err := auth.Login(body.Username, body.Password, c.Request.UserAgent())
 	if err != nil {
-		statusCode := http.StatusUnauthorized
-		code := "LOGIN_FAILED"
-		if appErr, ok := err.(*auth.AppError); ok {
-			statusCode = appErr.StatusCode
-			code = appErr.Code
+		// Unknown errors keep the historical 401 LOGIN_FAILED response.
+		if _, ok := err.(*auth.AppError); !ok {
+			err = &auth.AppError{Message: err.Error(), Code: "LOGIN_FAILED", StatusCode: http.StatusUnauthorized}
 		}
-		c.JSON(statusCode, gin.H{
-			"error": gin.H{
-				"message": err.Error(),
-				"code":    code,
-			},
-		})
+		auth.RespondError(c, err)
 		return
 	}
 
 	// Set refresh token as httponly cookie (30 days)
-	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     "refreshToken",
-		Value:    tokenPair.RefreshToken,
-		MaxAge:   30 * 24 * 3600,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteStrictMode,
-	})
+	auth.SetRefreshCookie(c, tokenPair.RefreshToken)
 
 	c.JSON(http.StatusOK, gin.H{
 		"accessToken": tokenPair.AccessToken,
@@ -82,41 +68,20 @@ func refresh(c *gin.Context) {
 
 	tokenPair, err := auth.RefreshAccessToken(refreshToken)
 	if err != nil {
-		statusCode := http.StatusUnauthorized
-		code := "REFRESH_FAILED"
-		if appErr, ok := err.(*auth.AppError); ok {
-			statusCode = appErr.StatusCode
-			code = appErr.Code
+		// Unknown errors keep the historical 401 REFRESH_FAILED response.
+		if _, ok := err.(*auth.AppError); !ok {
+			err = &auth.AppError{Message: err.Error(), Code: "REFRESH_FAILED", StatusCode: http.StatusUnauthorized}
 		}
 
 		// Clear the invalid cookie
-		http.SetCookie(c.Writer, &http.Cookie{
-			Name:     "refreshToken",
-			Value:    "",
-			MaxAge:   -1,
-			Path:     "/",
-			HttpOnly: true,
-			SameSite: http.SameSiteStrictMode,
-		})
+		auth.ClearRefreshCookie(c)
 
-		c.JSON(statusCode, gin.H{
-			"error": gin.H{
-				"message": err.Error(),
-				"code":    code,
-			},
-		})
+		auth.RespondError(c, err)
 		return
 	}
 
 	// Set new refresh token cookie (30 days)
-	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     "refreshToken",
-		Value:    tokenPair.RefreshToken,
-		MaxAge:   30 * 24 * 3600,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteStrictMode,
-	})
+	auth.SetRefreshCookie(c, tokenPair.RefreshToken)
 
 	c.JSON(http.StatusOK, gin.H{
 		"accessToken": tokenPair.AccessToken,
@@ -133,14 +98,7 @@ func logout(c *gin.Context) {
 	}
 
 	// Clear the cookie
-	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     "refreshToken",
-		Value:    "",
-		MaxAge:   -1,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteStrictMode,
-	})
+	auth.ClearRefreshCookie(c)
 
 	c.Status(http.StatusOK)
 }

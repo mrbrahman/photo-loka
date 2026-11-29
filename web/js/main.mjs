@@ -12,6 +12,7 @@ import 'shoelace/components/menu-item/menu-item.js';
 import 'shoelace/components/menu/menu.js';
 import 'shoelace/components/progress-bar/progress-bar.js';
 import 'shoelace/components/dialog/dialog.js';
+import 'shoelace/components/drawer/drawer.js';
 import 'shoelace/components/input/input.js';
 import 'shoelace/components/button/button.js';
 import 'shoelace/components/select/select.js';
@@ -25,6 +26,9 @@ import 'shoelace/components/switch/switch.js';
 
 // Import app components
 import './components/pl-login-page.js';
+import './components/pl-password-form.js';
+import './components/pl-change-password-page.js';
+import './components/pl-account.js';
 import './components/pl-app-shell.js';
 import './components/pl-thumb.js';
 import './components/pl-album.js';

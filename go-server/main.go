@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 	"time"
 
@@ -65,8 +64,8 @@ func main() {
 		runCreateUser()
 	case "unlock-user":
 		runUnlockUser()
-	case "generate-token":
-		runGenerateToken()
+	case "reset-password":
+		runResetPassword()
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\n", subcommand)
 		fmt.Fprintf(os.Stderr, "Run 'photo-loka --help' for usage.\n")
@@ -83,13 +82,13 @@ Commands:
   serve            Start the web server (default if no command given)
   create-user      Create a new user account
   unlock-user      Unlock a locked user account
-  generate-token   Generate a long-lived API token
+  reset-password   Set a new temporary password for a user (recovery)
   help             Show this help message
 
 Subcommand usage:
-  photo-loka create-user --username <name> --password <pass> --role admin|user
+  photo-loka create-user --username <name> --password <pass> --role admin|user [--email <address>]
   photo-loka unlock-user --username <name>
-  photo-loka generate-token <username> [days]
+  photo-loka reset-password --username <name> --password <pass>
 
 Environment variables (required):
   DATA_DIR             Absolute path to the data directory (stores DB, thumbnails, faces)
@@ -247,6 +246,7 @@ func runCreateUser() {
 	username := fs.String("username", "", "Username (required)")
 	password := fs.String("password", "", "Password (required)")
 	role := fs.String("role", "user", "Role: admin or user")
+	email := fs.String("email", "", "Email address (optional)")
 
 	args := os.Args[2:] // skip binary name and subcommand
 	if err := fs.Parse(args); err != nil {
@@ -259,7 +259,7 @@ func runCreateUser() {
 		os.Exit(1)
 	}
 
-	if *role != "admin" && *role != "user" {
+	if !auth.ValidRole(*role) {
 		fmt.Fprintf(os.Stderr, "Error: --role must be 'admin' or 'user'\n")
 		os.Exit(1)
 	}
@@ -267,7 +267,7 @@ func runCreateUser() {
 	initAuthCLI()
 	defer closeDB()
 
-	userID, err := auth.CreateUser(*username, *password, *role)
+	userID, err := auth.CreateUser(*username, *password, *role, *email, false)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error creating user: %v\n", err)
 		os.Exit(1)
@@ -302,34 +302,31 @@ func runUnlockUser() {
 	fmt.Printf("User %s unlocked successfully\n", *username)
 }
 
-func runGenerateToken() {
+func runResetPassword() {
+	fs := flag.NewFlagSet("reset-password", flag.ExitOnError)
+	username := fs.String("username", "", "Username (required)")
+	password := fs.String("password", "", "New temporary password (required)")
+
 	args := os.Args[2:]
-	if len(args) < 1 {
-		fmt.Fprintf(os.Stderr, "Usage: photo-loka generate-token USERNAME [DAYS]\n")
+	if err := fs.Parse(args); err != nil {
 		os.Exit(1)
 	}
 
-	username := args[0]
-	days := 365 // default 1 year
-	if len(args) > 1 {
-		d, err := strconv.Atoi(args[1])
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: invalid DAYS value %q\n", args[1])
-			os.Exit(1)
-		}
-		days = d
+	if *username == "" || *password == "" {
+		fmt.Fprintf(os.Stderr, "Error: --username and --password are required\n")
+		fs.Usage()
+		os.Exit(1)
 	}
 
 	initAuthCLI()
 	defer closeDB()
 
-	token, err := auth.GenerateAPIToken(username, days)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating token: %v\n", err)
+	if err := auth.ResetPasswordByUsername(*username, *password); err != nil {
+		fmt.Fprintf(os.Stderr, "Error resetting password: %v\n", err)
 		os.Exit(1)
 	}
 
-	fmt.Printf("API token for %s (expires in %d days):\n\n%s\n", username, days, token)
+	fmt.Printf("Password reset for %s. They must choose a new password at next login.\n", *username)
 }
 
 // initAuthCLI loads config, opens the DB, and initializes the auth package for

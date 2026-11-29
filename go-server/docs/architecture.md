@@ -8,9 +8,9 @@ The Go server is a complete port of the Node.js Photo-Loka backend. It compiles 
 
 **Run modes:**
 - `./photo-loka serve` - starts the HTTP server (default)
-- `./photo-loka create-user --username X --password Y --role admin|user`
+- `./photo-loka create-user --username X --password Y --role admin|user [--email X]`
 - `./photo-loka unlock-user --username X`
-- `./photo-loka generate-token USERNAME [DAYS]`
+- `./photo-loka reset-password --username X --password Y` (recovery; user must change it at next login)
 
 **Key dependencies:**
 - `gin` - HTTP framework
@@ -49,10 +49,17 @@ The Go server is a complete port of the Node.js Photo-Loka backend. It compiles 
 
 | File | Purpose |
 |------|---------|
-| `errors.go` | AppError struct (Message, Code, StatusCode). Pre-defined: ErrInvalidCredentials (401), ErrAccountLocked (403), ErrInvalidToken (401), ErrUserNotFound (404). |
-| `db.go` | AuthDB wrapping *sql.DB. User and RefreshTokenRecord structs. CRUD for users table + refresh_tokens. Methods: CreateUser, GetUserByUsername, IncrementFailedAttempts, LockUser, UnlockUser, ResetFailedAttempts, SaveRefreshToken, GetRefreshToken (joins users, checks expiry), DeleteRefreshToken, CleanupExpiredTokens, GetAllUsers, UpdateUserRole. |
-| `service.go` | Business logic. Constants: 15min access token, 30-day refresh, 5 max failed attempts, bcrypt cost 10. Methods: CreateUser (bcrypt hash), Login (validate + generate token pair), RefreshAccessToken (sliding expiration), Logout, VerifyAccessToken (jwt.ParseWithClaims), UnlockUser, GenerateAPIToken (long-lived JWT), GetAllUsers, UpdateUserRole, CleanupExpiredTokens. Helpers: generateAccessToken, generateRefreshToken (crypto/rand 64 bytes hex), hashToken (SHA-256). |
-| `middleware.go` | AuthMiddleware: extracts Bearer token from Authorization header, falls back to refreshToken cookie (for image/media requests), verifies JWT, sets userId/username/role in gin.Context. AdminMiddleware: checks role == "admin". GetUserFromContext helper. |
+| `errors.go` | AppError struct (Message, Code, StatusCode) and the pre-defined errors (invalid credentials, locked, disabled, password change required, validation errors, ...). `RespondError(c, err)` writes the standard JSON error body. |
+| `db.go` | User, Session and APIToken structs. SQL for users, refresh_tokens (sessions) and api_tokens. Unique-violation detection via the sqlite3 error code. |
+| `service.go` | Business logic. Constants: 15min access token, 30-day refresh, 5 max failed attempts, bcrypt cost 10. Validation (username, password, email, role). CreateUser, UpdateUser, ResetPassword (+ByUsername for the CLI), SetUserDisabled, UnlockUser(ByID), Login, RefreshAccessToken (rotates the session row in place), ChangePassword (ends all sessions, returns a new one), ListSessions, CreateAPIToken/ListAPITokens/RevokeAPIToken (`pl_` tokens stored as SHA-256), CleanupExpiredTokens. |
+| `middleware.go` | AuthMiddleware: resolves the caller from a Bearer API token or JWT (or the refreshToken cookie when there is no Bearer token), then loads the user from the DB on every request: disabled -> 403 ACCOUNT_DISABLED; must-change-password -> 403 PASSWORD_CHANGE_REQUIRED except on /api/me and /api/me/password. Sets userId/username/role from the DB. AdminMiddleware: checks role == "admin". GetUserFromContext helper. |
+| `cookie.go` | SetRefreshCookie / ClearRefreshCookie (httponly, 30 days). |
+
+### internal/account/
+
+| File | Purpose |
+|------|---------|
+| `handler.go` | Self-service routes under /api/me: GET/PATCH /me (profile, email), POST /me/password, GET /me/sessions, GET/POST /me/tokens, DELETE /me/tokens/:tokenId. |
 
 ### internal/authn/
 
@@ -180,7 +187,7 @@ The Go server is a complete port of the Node.js Photo-Loka backend. It compiles 
 | File | Purpose |
 |------|---------|
 | `config_handler.go` | GET /getConfig (returns runtime config JSON). PUT /updateConfig (body: {key, value}, calls RuntimeConfig.Update). |
-| `users_handler.go` | GET /users. POST /users (create, validates password >= 8). PATCH /users/:userId/role (prevents self-change). POST /users/:userId/unlock. POST /users/:userId/token (generate API token, default 365 days). |
+| `users_handler.go` | GET /users. POST /users (create; user must change the password at first login). PATCH /users/:userId (username, email, role; no self role change). POST /users/:userId/reset-password, /disable, /enable, /unlock. GET /users/:userId/tokens, DELETE /users/:userId/tokens/:tokenId. |
 | `jobs_handler.go` | GET /jobs (builds {watchers, scheduled, frame, system} from collections + scheduler + fileWatcher state). POST /startAllWatchers. POST /stopAllWatchers. |
 
 ---
@@ -241,6 +248,7 @@ Future: configurable DAG pipeline (see docs/pipeline-dag-design.md).
 | Group | Middleware | Purpose |
 |-------|-----------|---------|
 | `/api/authn` | None | Login, refresh, logout |
+| `/api/me` | JWT or API token | Own profile, password, sessions, API tokens |
 | `/frame` | None (IP-based auth for frames) | Frame getNext/getPrev/events |
 | `/api` | AuthMiddleware | All authenticated user endpoints |
 | `/api/admin` | AuthMiddleware + AdminMiddleware | Admin-only operations |

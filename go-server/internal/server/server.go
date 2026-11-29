@@ -15,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"photo-loka/internal/account"
 	"photo-loka/internal/admin"
 	"photo-loka/internal/albums"
 	"photo-loka/internal/auth"
@@ -93,6 +94,7 @@ func setupRoutes() {
 		ml.RegisterRoutes(apiGroup)
 		upload.RegisterRoutes(apiGroup)
 		push.RegisterRoutes(apiGroup)
+		account.RegisterRoutes(apiGroup)
 	}
 
 	// Media routes (with frame IP bypass)

@@ -7,64 +7,95 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// AuthMiddleware returns a Gin middleware that validates JWT access tokens.
-// It checks the Authorization header first, then falls back to the refreshToken
-// cookie (for image/media requests that cannot send headers).
-func AuthMiddleware() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var tokenStr string
+// passwordChangeAllowed lists the routes a user who must change their password
+// may still call: reading their profile and changing the password.
+var passwordChangeAllowed = map[string]bool{
+	"/api/me":          true,
+	"/api/me/password": true,
+}
 
-		// Try Authorization header first
-		authHeader := c.GetHeader("Authorization")
-		if authHeader != "" {
-			parts := strings.SplitN(authHeader, " ", 2)
-			if len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") {
-				tokenStr = parts[1]
+// abortAuth ends the request with err as a standard JSON error.
+func abortAuth(c *gin.Context, err *AppError) {
+	c.AbortWithStatusJSON(err.StatusCode, gin.H{
+		"error": gin.H{
+			"message": err.Message,
+			"code":    err.Code,
+		},
+	})
+}
+
+// authenticate resolves the caller to a user ID from, in order: an API token
+// or JWT in a Bearer Authorization header, or (only when there is no Bearer
+// token) the refreshToken cookie, which lets image/media requests that cannot send
+// headers through.
+func authenticate(c *gin.Context) (int64, bool) {
+	var tokenStr string
+	if parts := strings.SplitN(c.GetHeader("Authorization"), " ", 2); len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") {
+		tokenStr = parts[1]
+	}
+
+	if tokenStr != "" {
+		if strings.HasPrefix(tokenStr, APITokenPrefix) {
+			rec, err := getAPIToken(hashToken(tokenStr))
+			if err != nil || rec == nil {
+				return 0, false
 			}
+			touchAPIToken(rec.TokenID)
+			return rec.UserID, true
 		}
 
-		// Fallback: check refreshToken cookie (for image requests)
-		if tokenStr == "" {
-			cookie, err := c.Cookie("refreshToken")
-			if err == nil && cookie != "" {
-				// Validate refresh token via hash lookup
-				tokenHash := hashToken(cookie)
-				rec, err := getRefreshToken(tokenHash)
-				if err == nil && rec != nil {
-					c.Set("userId", rec.UserID)
-					c.Set("username", rec.Username)
-					c.Set("role", rec.Role)
-					c.Next()
-					return
-				}
-			}
-		}
-
-		if tokenStr == "" {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
-				"error": gin.H{
-					"message": ErrInvalidToken.Message,
-					"code":    ErrInvalidToken.Code,
-				},
-			})
-			return
-		}
-
-		// Verify JWT
 		claims, err := VerifyAccessToken(tokenStr)
 		if err != nil {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
-				"error": gin.H{
-					"message": ErrInvalidToken.Message,
-					"code":    ErrInvalidToken.Code,
-				},
-			})
+			return 0, false
+		}
+		return claims.UserID, true
+	}
+
+	if cookie, err := c.Cookie("refreshToken"); err == nil && cookie != "" {
+		rec, err := getRefreshToken(hashToken(cookie))
+		if err == nil && rec != nil {
+			return rec.UserID, true
+		}
+	}
+	return 0, false
+}
+
+// AuthMiddleware returns a Gin middleware that authenticates the request and
+// loads the user's current state from the database, so that a role change, a
+// disable, or a forced password change takes effect on the next request
+// rather than when the access token expires.
+func AuthMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		userID, ok := authenticate(c)
+		if !ok {
+			abortAuth(c, ErrInvalidToken)
 			return
 		}
 
-		c.Set("userId", claims.UserID)
-		c.Set("username", claims.Username)
-		c.Set("role", claims.Role)
+		user, err := getUserByID(userID)
+		if err != nil {
+			log().Error("loading user for request", "user_id", userID, "error", err)
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
+				"error": gin.H{"message": "Internal error", "code": "INTERNAL_ERROR"},
+			})
+			return
+		}
+		if user == nil {
+			abortAuth(c, ErrInvalidToken)
+			return
+		}
+		if user.DisabledAt != nil {
+			abortAuth(c, ErrAccountDisabled)
+			return
+		}
+		if user.MustChangePassword && !passwordChangeAllowed[c.FullPath()] {
+			abortAuth(c, ErrPasswordChangeRequired)
+			return
+		}
+
+		c.Set("userId", user.UserID)
+		c.Set("username", user.Username)
+		c.Set("role", user.Role)
 		c.Next()
 	}
 }

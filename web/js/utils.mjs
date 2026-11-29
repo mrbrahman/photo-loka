@@ -104,3 +104,55 @@ export function showConfirmDialog(title, message, btn1Text='OK', btn2Text='Cance
     });
   });
 };
+
+// Escape text for safe insertion into innerHTML.
+export function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+}
+
+// The server stores local times as 'YYYY-MM-DD HH:MM:SS'. Parse as local time
+// (the 'T' form is the portable one; a space fails on Safari).
+export function parseDbTime(s) {
+  return s ? new Date(s.replace(' ', 'T')) : null;
+}
+
+export function formatDbTime(s) {
+  let d = parseDbTime(s);
+  return d ? d.toLocaleString() : '-';
+}
+
+// "5 minutes ago", "yesterday", ... for a server timestamp.
+export function timeAgo(s) {
+  let d = parseDbTime(s);
+  if (!d) return 'never';
+  let secs = Math.round((d.getTime() - Date.now()) / 1000);
+  let rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+  let units = [['year', 31536000], ['month', 2592000], ['day', 86400], ['hour', 3600], ['minute', 60]];
+  for (let [unit, size] of units) {
+    if (Math.abs(secs) >= size) return rtf.format(Math.round(secs / size), unit);
+  }
+  return 'just now';
+}
+
+// Short "Browser on OS" label for a user-agent string, e.g. "Chrome on Android".
+export function describeUserAgent(ua) {
+  if (!ua) return 'Unknown device';
+  let os = /Android/i.test(ua) ? 'Android'
+    : /iPhone|iPad|iPod/i.test(ua) ? 'iOS'
+    : /Windows/i.test(ua) ? 'Windows'
+    : /Mac OS X|Macintosh/i.test(ua) ? 'macOS'
+    : /Linux|X11/i.test(ua) ? 'Linux'
+    : null;
+  // Order matters: Edge and Opera also say Chrome, Chrome also says Safari.
+  let browser = /Edg\//.test(ua) ? 'Edge'
+    : /OPR\/|Opera/.test(ua) ? 'Opera'
+    : /Firefox\//.test(ua) ? 'Firefox'
+    : /Chrome\/|CriOS/.test(ua) ? 'Chrome'
+    : /Safari\//.test(ua) ? 'Safari'
+    : /curl/i.test(ua) ? 'curl'
+    : null;
+  if (browser && os) return `${browser} on ${os}`;
+  return browser || os || ua.slice(0, 40);
+}

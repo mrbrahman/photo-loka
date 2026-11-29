@@ -59,7 +59,7 @@ class PlAppShell extends HTMLElement {
           <sl-dropdown class="nav-item" id="user-dropdown">
             <sl-icon-button slot="trigger" name="person-circle" label="Account"></sl-icon-button>
             <sl-menu>
-              <sl-menu-item id="my-account-btn" disabled>
+              <sl-menu-item id="my-account-btn">
                 <sl-icon slot="prefix" name="person-gear"></sl-icon>
                 My Account
               </sl-menu-item>
@@ -340,6 +340,12 @@ class PlAppShell extends HTMLElement {
         this.dispatchEvent(new CustomEvent('pl-logout-request', { bubbles: true }));
       });
 
+    // My Account
+    this.shadowRoot.getElementById('my-account-btn')
+      .addEventListener('click', () => {
+        router.navigate('/app/account');
+      });
+
     // Administration link
     this.shadowRoot.getElementById('admin-btn')
       .addEventListener('click', () => {
@@ -564,6 +570,13 @@ class PlAppShell extends HTMLElement {
           preferredCollectionId: this.#state.collection_id,
           fromShare: !!fromShare
         }));
+        break;
+
+      case 'account':
+        this.#setActiveMenuItem(null);
+        this.#mainContent.innerHTML = '';
+        this.#mainContent.style.overflowY = 'auto';
+        this.#mainContent.appendChild(document.createElement('pl-account'));
         break;
 
       case 'frames':

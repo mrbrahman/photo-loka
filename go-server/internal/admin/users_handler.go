@@ -3,7 +3,6 @@ package admin
 import (
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -14,9 +13,33 @@ import (
 func RegisterUsersRoutes(rg *gin.RouterGroup) {
 	rg.GET("/users", getUsers)
 	rg.POST("/users", createUser)
-	rg.PATCH("/users/:userId/role", updateRole)
+	rg.PATCH("/users/:userId", updateUser)
+	rg.POST("/users/:userId/reset-password", resetPassword)
+	rg.POST("/users/:userId/disable", disableUser)
+	rg.POST("/users/:userId/enable", enableUser)
 	rg.POST("/users/:userId/unlock", unlockUser)
-	rg.POST("/users/:userId/token", generateToken)
+	rg.GET("/users/:userId/tokens", listUserTokens)
+	rg.DELETE("/users/:userId/tokens/:tokenId", revokeUserToken)
+}
+
+// idParam reads a numeric path parameter. On a bad value it writes the 400
+// response and returns false.
+func idParam(c *gin.Context, name string) (int64, bool) {
+	id, err := strconv.ParseInt(c.Param(name), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": gin.H{"message": "Invalid " + name, "code": "INVALID_REQUEST"},
+		})
+		return 0, false
+	}
+	return id, true
+}
+
+// badRequest writes a 400 INVALID_REQUEST with message.
+func badRequest(c *gin.Context, message string) {
+	c.JSON(http.StatusBadRequest, gin.H{
+		"error": gin.H{"message": message, "code": "INVALID_REQUEST"},
+	})
 }
 
 // getUsers returns all users.
@@ -24,76 +47,32 @@ func RegisterUsersRoutes(rg *gin.RouterGroup) {
 func getUsers(c *gin.Context) {
 	users, err := auth.GetAllUsers()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": gin.H{
-				"message": err.Error(),
-				"code":    "INTERNAL_ERROR",
-			},
-		})
+		auth.RespondError(c, err)
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{"users": users})
 }
 
-// createUser creates a new user.
+// createUser creates a new user. The user must change the password at first
+// login.
 // POST /api/admin/users
 func createUser(c *gin.Context) {
 	var body struct {
 		Username string `json:"username" binding:"required"`
 		Password string `json:"password" binding:"required"`
 		Role     string `json:"role" binding:"required"`
+		Email    string `json:"email"`
 	}
 
 	if err := c.ShouldBindJSON(&body); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": gin.H{
-				"message": "username, password, and role are required",
-				"code":    "INVALID_REQUEST",
-			},
-		})
+		badRequest(c, "username, password, and role are required")
 		return
 	}
 
-	// Validate password length
-	if len(body.Password) < 8 {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": gin.H{
-				"message": "Password must be at least 8 characters",
-				"code":    "INVALID_PASSWORD",
-			},
-		})
-		return
-	}
-
-	// Validate role
-	if body.Role != "admin" && body.Role != "user" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": gin.H{
-				"message": "Role must be 'admin' or 'user'",
-				"code":    "INVALID_ROLE",
-			},
-		})
-		return
-	}
-
-	userID, err := auth.CreateUser(body.Username, body.Password, body.Role)
+	userID, err := auth.CreateUser(body.Username, body.Password, body.Role, body.Email, true)
 	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
-			c.JSON(http.StatusConflict, gin.H{
-				"error": gin.H{
-					"message": "Username already exists",
-					"code":    "USERNAME_EXISTS",
-				},
-			})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": gin.H{
-				"message": err.Error(),
-				"code":    "CREATE_USER_FAILED",
-			},
-		})
+		auth.RespondError(c, err)
 		return
 	}
 
@@ -104,68 +83,82 @@ func createUser(c *gin.Context) {
 	})
 }
 
-// updateRole changes a user's role.
-// PATCH /api/admin/users/:userId/role
-func updateRole(c *gin.Context) {
-	userIDParam := c.Param("userId")
-	targetUserID, err := strconv.ParseInt(userIDParam, 10, 64)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": gin.H{
-				"message": "Invalid user ID",
-				"code":    "INVALID_REQUEST",
-			},
-		})
-		return
-	}
-
-	// Prevent self-role-change
-	currentUserID, _, _ := auth.GetUserFromContext(c)
-	if currentUserID == targetUserID {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": gin.H{
-				"message": "Cannot change your own role",
-				"code":    "SELF_ROLE_CHANGE",
-			},
-		})
+// updateUser changes a user's username, email and/or role. Only the fields
+// present in the body are changed.
+// PATCH /api/admin/users/:userId
+func updateUser(c *gin.Context) {
+	targetID, ok := idParam(c, "userId")
+	if !ok {
 		return
 	}
 
 	var body struct {
-		Role string `json:"role" binding:"required"`
+		Username *string `json:"username"`
+		Email    *string `json:"email"`
+		Role     *string `json:"role"`
 	}
-
 	if err := c.ShouldBindJSON(&body); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": gin.H{
-				"message": "role is required",
-				"code":    "INVALID_REQUEST",
-			},
-		})
+		badRequest(c, "invalid request body")
 		return
 	}
 
-	if body.Role != "admin" && body.Role != "user" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": gin.H{
-				"message": "Role must be 'admin' or 'user'",
-				"code":    "INVALID_ROLE",
-			},
-		})
+	actorID, _, _ := auth.GetUserFromContext(c)
+	err := auth.UpdateUser(actorID, targetID, auth.UserPatch{
+		Username: body.Username,
+		Email:    body.Email,
+		Role:     body.Role,
+	})
+	if err != nil {
+		auth.RespondError(c, err)
 		return
 	}
 
-	if err := auth.UpdateUserRole(targetUserID, body.Role); err != nil {
-		statusCode := http.StatusInternalServerError
-		if appErr, ok := err.(*auth.AppError); ok {
-			statusCode = appErr.StatusCode
-		}
-		c.JSON(statusCode, gin.H{
-			"error": gin.H{
-				"message": err.Error(),
-				"code":    "UPDATE_ROLE_FAILED",
-			},
-		})
+	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+// resetPassword sets a new password for a user, who must change it at next
+// login. All the user's sessions end.
+// POST /api/admin/users/:userId/reset-password
+func resetPassword(c *gin.Context) {
+	targetID, ok := idParam(c, "userId")
+	if !ok {
+		return
+	}
+
+	var body struct {
+		Password string `json:"password" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		badRequest(c, "password is required")
+		return
+	}
+
+	actorID, _, _ := auth.GetUserFromContext(c)
+	if err := auth.ResetPassword(actorID, targetID, body.Password); err != nil {
+		auth.RespondError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+// disableUser disables a user account.
+// POST /api/admin/users/:userId/disable
+func disableUser(c *gin.Context) { setDisabled(c, true) }
+
+// enableUser re-enables a disabled user account.
+// POST /api/admin/users/:userId/enable
+func enableUser(c *gin.Context) { setDisabled(c, false) }
+
+func setDisabled(c *gin.Context, disabled bool) {
+	targetID, ok := idParam(c, "userId")
+	if !ok {
+		return
+	}
+
+	actorID, _, _ := auth.GetUserFromContext(c)
+	if err := auth.SetUserDisabled(actorID, targetID, disabled); err != nil {
+		auth.RespondError(c, err)
 		return
 	}
 
@@ -175,147 +168,52 @@ func updateRole(c *gin.Context) {
 // unlockUser unlocks a locked user account.
 // POST /api/admin/users/:userId/unlock
 func unlockUser(c *gin.Context) {
-	userIDParam := c.Param("userId")
-	_, err := strconv.ParseInt(userIDParam, 10, 64)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": gin.H{
-				"message": "Invalid user ID",
-				"code":    "INVALID_REQUEST",
-			},
-		})
+	targetID, ok := idParam(c, "userId")
+	if !ok {
 		return
 	}
 
-	// UnlockUser in the service works by username, but here we have userId.
-	// We need to look up the user first. For now, we'll use GetAllUsers and find the match.
-	// However, the service's UnlockUser takes username. Let's use a different approach:
-	// We'll add UnlockUserByID or look up all users.
-	users, err := auth.GetAllUsers()
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": gin.H{
-				"message": err.Error(),
-				"code":    "INTERNAL_ERROR",
-			},
-		})
-		return
-	}
-
-	targetUserID, _ := strconv.ParseInt(userIDParam, 10, 64)
-	var username string
-	for _, u := range users {
-		if u.UserID == targetUserID {
-			username = u.Username
-			break
-		}
-	}
-
-	if username == "" {
-		c.JSON(http.StatusNotFound, gin.H{
-			"error": gin.H{
-				"message": "User not found",
-				"code":    "USER_NOT_FOUND",
-			},
-		})
-		return
-	}
-
-	if err := auth.UnlockUser(username); err != nil {
-		statusCode := http.StatusInternalServerError
-		if appErr, ok := err.(*auth.AppError); ok {
-			statusCode = appErr.StatusCode
-		}
-		c.JSON(statusCode, gin.H{
-			"error": gin.H{
-				"message": err.Error(),
-				"code":    "UNLOCK_FAILED",
-			},
-		})
+	if err := auth.UnlockUserByID(targetID); err != nil {
+		auth.RespondError(c, err)
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 
-// generateToken generates a long-lived API token for a user.
-// POST /api/admin/users/:userId/token
-func generateToken(c *gin.Context) {
-	userIDParam := c.Param("userId")
-	_, err := strconv.ParseInt(userIDParam, 10, 64)
+// listUserTokens lists a user's API tokens (never the secrets).
+// GET /api/admin/users/:userId/tokens
+func listUserTokens(c *gin.Context) {
+	targetID, ok := idParam(c, "userId")
+	if !ok {
+		return
+	}
+
+	tokens, err := auth.ListAPITokens(targetID)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": gin.H{
-				"message": "Invalid user ID",
-				"code":    "INVALID_REQUEST",
-			},
-		})
+		auth.RespondError(c, err)
 		return
 	}
 
-	var body struct {
-		ExpiresInDays int `json:"expiresInDays"`
-	}
+	c.JSON(http.StatusOK, gin.H{"tokens": tokens})
+}
 
-	if err := c.ShouldBindJSON(&body); err != nil {
-		// Default to 365 days if no body provided
-		body.ExpiresInDays = 365
+// revokeUserToken deletes one of a user's API tokens.
+// DELETE /api/admin/users/:userId/tokens/:tokenId
+func revokeUserToken(c *gin.Context) {
+	targetID, ok := idParam(c, "userId")
+	if !ok {
+		return
 	}
-
-	if body.ExpiresInDays <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": gin.H{
-				"message": "Expiry days must be a positive number",
-				"code":    "INVALID_EXPIRY",
-			},
-		})
+	tokenID, ok := idParam(c, "tokenId")
+	if !ok {
 		return
 	}
 
-	// Look up username by userId
-	users, err := auth.GetAllUsers()
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": gin.H{
-				"message": err.Error(),
-				"code":    "INTERNAL_ERROR",
-			},
-		})
+	if err := auth.RevokeAPIToken(targetID, tokenID); err != nil {
+		auth.RespondError(c, err)
 		return
 	}
 
-	targetUserID, _ := strconv.ParseInt(userIDParam, 10, 64)
-	var username string
-	for _, u := range users {
-		if u.UserID == targetUserID {
-			username = u.Username
-			break
-		}
-	}
-
-	if username == "" {
-		c.JSON(http.StatusNotFound, gin.H{
-			"error": gin.H{
-				"message": "User not found",
-				"code":    "USER_NOT_FOUND",
-			},
-		})
-		return
-	}
-
-	token, err := auth.GenerateAPIToken(username, body.ExpiresInDays)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": gin.H{
-				"message": err.Error(),
-				"code":    "TOKEN_GENERATION_FAILED",
-			},
-		})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"token":         token,
-		"expiresInDays": body.ExpiresInDays,
-	})
+	c.JSON(http.StatusOK, gin.H{"success": true})
 }

@@ -1,0 +1,173 @@
+/* Mobile first: base rules are the phone layout; min-width queries add the
+   tablet (641px) and desktop (1281px) tiers. */
+
+* {
+  box-sizing: border-box;
+}
+
+:host {
+  display: block;
+  height: 100%;
+  overflow-y: auto;
+}
+
+.container {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1rem;
+  max-width: 40rem;
+  margin: 0 auto;
+}
+
+h2 {
+  margin: 0;
+  color: var(--text-primary);
+}
+
+h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+  color: var(--text-primary);
+}
+
+.card {
+  padding: 1rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-primary);
+  border-radius: 10px;
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.hint {
+  margin: 0 0 0.75rem;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+
+code {
+  font-size: 0.8rem;
+  word-break: break-all;
+}
+
+/* --- Profile --- */
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--border-primary);
+  color: var(--text-primary);
+}
+
+.label {
+  color: var(--text-secondary);
+}
+
+/* Email field above its Save button on a phone; side by side from tablet up. */
+.email-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+/* --- Session and token items --- */
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.item:last-child {
+  border-bottom: none;
+}
+
+.item > sl-icon {
+  flex: none;
+  font-size: 1.4rem;
+  color: var(--text-icon);
+}
+
+.item-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.name {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.meta {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+/* --- Dialogs --- */
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.token-value {
+  font-family: Consolas, var(--sl-font-mono);
+  font-size: 0.75rem;
+  word-break: break-all;
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--border-primary);
+  border-radius: 4px;
+  padding: 0.75rem;
+  margin: 0.75rem 0;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+/* --- States --- */
+
+.empty {
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+  padding: 0.5rem 0;
+}
+
+.loading {
+  color: var(--text-secondary);
+  padding: 0.5rem 0;
+}
+
+.error {
+  color: var(--sl-color-danger-600);
+  padding: 0.5rem 0;
+}
+
+/* --- Tablet --- */
+
+@media (min-width: 641px) {
+  .container {
+    padding: 1.5rem 2rem;
+  }
+
+  .email-row {
+    flex-direction: row;
+    align-items: flex-end;
+  }
+
+  .email-row sl-input {
+    flex: 1;
+  }
+}

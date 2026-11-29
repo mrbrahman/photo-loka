@@ -18,14 +18,39 @@ export async function getUsers() {
   return await res.json();
 }
 
-export async function createUser(username, password, role) {
+export async function createUser(username, password, role, email = '') {
   let res = await authenticatedFetch('/api/admin/users', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password, role })
+    body: JSON.stringify({ username, password, role, email })
   });
   if (!res.ok) return throwError(res);
   return await res.json();
+}
+
+// fields: any of { username, email, role }. Only the given fields change.
+export async function updateUser(userId, fields) {
+  let res = await authenticatedFetch(`/api/admin/users/${userId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(fields)
+  });
+  if (!res.ok) return throwError(res);
+}
+
+// Sets a temporary password; the user must change it at next login.
+export async function resetUserPassword(userId, password) {
+  let res = await authenticatedFetch(`/api/admin/users/${userId}/reset-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password })
+  });
+  if (!res.ok) return throwError(res);
+}
+
+export async function setUserDisabled(userId, disabled) {
+  let res = await authenticatedFetch(`/api/admin/users/${userId}/${disabled ? 'disable' : 'enable'}`, { method: 'POST' });
+  if (!res.ok) return throwError(res);
 }
 
 export async function unlockUser(userId) {
@@ -33,23 +58,15 @@ export async function unlockUser(userId) {
   if (!res.ok) return throwError(res);
 }
 
-export async function changeUserRole(userId, newRole) {
-  let res = await authenticatedFetch(`/api/admin/users/${userId}/role`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ role: newRole })
-  });
-  if (!res.ok) return throwError(res);
-}
-
-export async function generateToken(userId, expiresInDays) {
-  let res = await authenticatedFetch(`/api/admin/users/${userId}/token`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ expiresInDays })
-  });
+export async function getUserTokens(userId) {
+  let res = await authenticatedFetch(`/api/admin/users/${userId}/tokens`);
   if (!res.ok) return throwError(res);
   return await res.json();
+}
+
+export async function revokeUserToken(userId, tokenId) {
+  let res = await authenticatedFetch(`/api/admin/users/${userId}/tokens/${tokenId}`, { method: 'DELETE' });
+  if (!res.ok) return throwError(res);
 }
 
 // --- Frames ---

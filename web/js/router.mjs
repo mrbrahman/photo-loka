@@ -1,6 +1,6 @@
 import 'navigo';
 
-import { isAuthenticated, isAdmin, logout } from './authn.mjs';
+import { isAuthenticated, isAdmin, mustChangePassword, logout, clearToken } from './authn.mjs';
 import { localDateString } from './utils.mjs';
 
 const router = new Navigo('/', { hash: true });
@@ -34,13 +34,24 @@ function ensureAppShell() {
   return appShell;
 }
 
+// A user who must choose a new password (new account or admin reset) can only
+// reach the change-password page until they have.
+function passwordGuard() {
+  if (mustChangePassword()) {
+    const intendedRoute = window.location.hash.substring(2);
+    router.navigate(`/change-password?goto=${encodeURIComponent(intendedRoute)}`);
+    return false;
+  }
+  return true;
+}
+
 function authGuard() {
   if (!isAuthenticated()) {
     const intendedRoute = window.location.hash.substring(2);
     router.navigate(`/login?goto=${encodeURIComponent(intendedRoute)}`);
     return false;
   }
-  return true;
+  return passwordGuard();
 }
 
 function adminGuard() {
@@ -49,6 +60,7 @@ function adminGuard() {
     router.navigate(`/login?goto=${encodeURIComponent(intendedRoute)}`);
     return false;
   }
+  if (!passwordGuard()) return false;
   if (!isAdmin()) {
     router.navigate('/app');
     return false;
@@ -71,6 +83,18 @@ function isValidDate(s) {
 }
 
 export function initRouter() {
+  // authenticatedFetch reports accounts that got blocked while the page was
+  // open (admin reset the password / disabled the account).
+  window.addEventListener('pl-auth-blocked', (e) => {
+    if (e.detail.code === 'PASSWORD_CHANGE_REQUIRED') {
+      router.navigate('/change-password');
+    } else if (e.detail.code === 'ACCOUNT_DISABLED') {
+      clearToken();
+      document.getElementById('app-root').innerHTML = '';
+      router.navigate('/login');
+    }
+  });
+
   router.on('/login', () => {
     if (isAuthenticated()) {
       const params = new URLSearchParams(window.location.hash.split('?')[1]);
@@ -78,6 +102,16 @@ export function initRouter() {
       return;
     }
     document.getElementById('app-root').innerHTML = '<pl-login-page></pl-login-page>';
+  });
+
+  // Shown while the user must choose a new password. Not guarded by
+  // passwordGuard (it is the destination); it needs only a login.
+  router.on('/change-password', () => {
+    if (!isAuthenticated()) {
+      router.navigate('/login');
+      return;
+    }
+    document.getElementById('app-root').innerHTML = '<pl-change-password-page></pl-change-password-page>';
   });
 
   router.on('/', () => {
@@ -103,6 +137,15 @@ export function initRouter() {
     // Ensure collections are loaded so the page's dropdown is populated.
     shell.resolveDefaultCollectionId().then(() => {
       shell.route('upload', {});
+    });
+  });
+
+  // My account: profile, password, sessions, API tokens.
+  router.on('/app/account', () => {
+    if (!authGuard()) return;
+    let shell = ensureAppShell();
+    shell.resolveDefaultCollectionId().then(() => {
+      shell.route('account', {});
     });
   });
 

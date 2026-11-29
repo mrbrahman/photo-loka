@@ -1,3 +1,10 @@
+/* Mobile first: the base rules are the phone layout. min-width queries add the
+   tablet (641px) and desktop (1281px) tiers. */
+
+* {
+  box-sizing: border-box;
+}
+
 :host {
   display: block;
   height: 100%;
@@ -5,8 +12,8 @@
 }
 
 .container {
-  padding: 1.5rem 2rem;
-  max-width: 800px;
+  padding: 1rem;
+  max-width: 1200px;
   margin: 0 auto;
 }
 
@@ -14,7 +21,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 1.5rem;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
 }
 
 .header h2 {
@@ -24,93 +32,181 @@
 
 .header-actions {
   display: flex;
+  align-items: center;
   gap: 0.5rem;
 }
 
-/* --- User Table --- */
+/* --- User cards --- */
 
-.user-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.85rem;
+.user-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
 }
 
-.user-table th {
-  text-align: left;
-  font-size: 0.75rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
-  padding: 0.5rem 0.75rem;
-  border-bottom: 1px solid var(--border-primary);
-}
-
-.user-table td {
-  padding: 0.6rem 0.75rem;
+.user-card {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 4rem;
+  padding: 0.75rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-primary);
+  border-radius: 10px;
   color: var(--text-primary);
-  border-bottom: 1px solid var(--border-primary);
-  vertical-align: middle;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.user-table tr:last-child td {
-  border-bottom: none;
+.user-card:hover,
+.user-card:focus-visible {
+  border-color: var(--sl-color-primary-500);
+  outline: none;
 }
 
-.user-table .col-actions {
-  width: 100px;
-  text-align: right;
+.user-card.disabled {
+  opacity: 0.6;
 }
 
-.user-table .col-status {
-  width: 80px;
+.avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 50%;
+  background: var(--sl-color-primary-600);
+  color: #fff;
+  font-weight: 700;
+  font-size: 1.1rem;
+  text-transform: uppercase;
 }
 
-.user-table .col-role {
-  width: 80px;
+.card-body {
+  flex: 1;
+  min-width: 0;
 }
 
-.created-cell {
-  font-size: 0.8rem;
-  color: var(--text-secondary);
+.name {
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* --- Create User Form --- */
-
-.create-form {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 1rem;
-  margin-bottom: 1rem;
+.you {
+  font-weight: 400;
+  color: var(--text-secondary);
 }
 
-.create-form .full-width {
-  grid-column: 1 / -1;
-}
-
-/* --- Token Dialog --- */
-
-.token-display {
-  margin-top: 1rem;
-}
-
-.token-value {
-  font-family: Consolas, var(--sl-font-mono);
-  font-size: 0.75rem;
-  word-break: break-all;
-  background: var(--bg-secondary, #f4f4f5);
-  border: 1px solid var(--border-primary);
-  border-radius: 4px;
-  padding: 0.75rem;
-  margin: 0.75rem 0;
-  max-height: 120px;
-  overflow-y: auto;
-}
-
-.token-actions {
+.badges {
   display: flex;
-  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0.25rem 0;
+}
+
+.meta {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Phone: a plain hint that the card opens a sheet. The real menu button
+   (.menu) takes over from the tablet tier up. */
+.chevron {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 1.25rem;
+}
+
+.menu {
+  display: none;
+  flex: none;
+}
+
+sl-menu-item.danger {
+  --sl-color-neutral-700: var(--sl-color-danger-600);
+}
+
+/* --- Action sheet --- */
+
+.actions {
+  display: flex;
+  flex-direction: column;
+  max-width: 28rem;
+  margin: 0 auto;
+}
+
+.action {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 3rem; /* comfortable touch target */
+  padding: 0 0.5rem;
+  background: none;
+  border: none;
+  border-radius: 8px;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 1rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.action:hover,
+.action:focus-visible {
+  background: var(--bg-surface-alt);
+  outline: none;
+}
+
+.action sl-icon {
+  font-size: 1.25rem;
+  color: var(--text-icon);
+}
+
+.action.danger,
+.action.danger sl-icon {
+  color: var(--sl-color-danger-600);
+}
+
+/* --- Forms and dialogs --- */
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.dialog-text {
+  margin: 0 0 1rem;
+  color: var(--text-primary);
+}
+
+.gen-btn {
+  margin-top: 0.25rem;
+}
+
+/* --- Token list --- */
+
+.token-row {
+  display: flex;
+  align-items: center;
   gap: 0.5rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.token-row:last-child {
+  border-bottom: none;
+}
+
+.token-info {
+  flex: 1;
+  min-width: 0;
 }
 
 /* --- States --- */
@@ -131,23 +227,39 @@
   padding: 1rem 0;
 }
 
-/* --- Responsive --- */
+/* --- Tablet --- */
 
-@media (max-width: 640px) {
+@media (min-width: 641px) {
   .container {
-    padding: 1rem;
+    padding: 1.5rem 2rem;
   }
 
-  .user-table {
-    font-size: 0.8rem;
+  .user-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .user-table th,
-  .user-table td {
-    padding: 0.5rem;
+  /* Cards are not tappable here; the "..." menu is. */
+  .user-card {
+    cursor: default;
   }
 
-  .create-form {
-    grid-template-columns: 1fr;
+  .user-card:hover {
+    border-color: var(--border-primary);
+  }
+
+  .chevron {
+    display: none;
+  }
+
+  .menu {
+    display: block;
+  }
+}
+
+/* --- Desktop --- */
+
+@media (min-width: 1281px) {
+  .user-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
