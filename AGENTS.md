@@ -1,3 +1,60 @@
+# Project context
+
+Photo-Loka is a no-frills, self-hosted photo/video/audio library for a family.
+Single developer and user; many edges are deliberately rough. `README.md` is
+the full reference (features, install, search syntax, architecture). Read it
+when a task touches product behavior.
+
+## Philosophy (constrains design decisions)
+
+- **Self-hosted, no cloud providers.**
+- **Folders are the source of truth.** Users curate photos in folders on disk;
+  the tool must keep working with them. Metadata should live in the photo files
+  (EXIF) where possible, and the tool must not lock users in. Writing metadata
+  back to files is not yet implemented.
+- **Shared family space.** The library is one common space, open to everyone in
+  the household by default. There are no per-user libraries. Users and roles gate
+  access to the app and the admin screens, not ownership of photos. Do not
+  introduce per-user ownership of items, albums or collections unless the user
+  asks for it.
+- **Search** is sensible but not Google-grade: SQLite FTS5 with key:value
+  syntax, plus AI search from CLIP embeddings.
+
+## Domain terms
+
+- **Item**: one photo/video/audio file.
+- **Album**: a dated, named group of items; on disk it is a folder (pattern set
+  per collection, e.g. `2021/2021-10-01 Trip to SVBF`).
+- **Collection**: a set of albums (e.g. "My family pics").
+- **Indexing**: reading media, cataloguing metadata, generating thumbnails. It
+  runs as a staged pipeline of per-stage queues with resource gating.
+- **Frame**: a browser registered by IP as a digital photo frame. It is driven
+  by a search query, a reset cron and a daily pause range, and is served at
+  `/frame.html`. Frame IPs bypass auth on media routes.
+
+## Stack and deployment
+
+- Go server (Gin, SQLite with FTS5, govips/libvips, exiftool, ffmpeg) shipped
+  as a single binary. The web UI is plain ES modules and native Web Components
+  (Shoelace UI), with no build step. It is a PWA with a service worker.
+- Runs as a systemd **user** service. Config comes from env vars or `.env`
+  (`DATA_DIR`, `JWT_SECRET`, `GEONAMES_USERNAME`, optional `ML_SERVICE_URL`,
+  `PORT`) plus a DB-persisted `runtime-config.json`.
+- Dev builds serve `web/` from disk; release-tag builds embed the bundled web
+  assets.
+- Auth: roles `admin`/`user`. Admins create accounts (no self-signup) in Admin >
+  Users; every user has a My Account page (`/app/account`). Accounts can be
+  disabled and locked (5 failed logins, admin unlocks), and a new or reset
+  password must be changed at next login. The auth middleware loads the user
+  from the DB on every request, so role/disable/forced-change apply
+  immediately. Sessions are `refresh_tokens` rows (rotated in place, viewable,
+  not individually revocable); API tokens are stored hashed in `api_tokens`
+  (`pl_` prefix) and revocable. Self-service routes live under `/api/me`
+  (`internal/account`). CLI (bootstrap and recovery only): `create-user`, `unlock-user`, `reset-password`.
+  `README.md` "User management" documents it; update it when this changes.
+- A read-only role was deliberately deferred to fine-grained access control
+  (it needs a `users` table rebuild to widen the role CHECK constraint).
+
 # Development principles
 
 ## Workflow: Design before implementation
@@ -25,6 +82,8 @@ Do not conflate "here's how I'd do it" with "let me do it now". The user wants t
 
 - **Keep replies short** - Long answers are hard to read. Prefer the minimum needed to convey the point. If the reply gets long anyway, summarize your reply at the end with a TLDR section so user doesn't have to go through the whole thing.
 - **Pause for input** - When you need a decision or clarification from the user, stop there and ask. Do not assume an answer and proceed
+- **Ask questions one at a time** - When there are several clarifying questions, ask only one per reply, wait for the answer, then ask the next. Do not post a numbered list of questions. Let earlier answers shape later questions, and skip ones they make moot
+- **Give numbered options** - Frame each question as a short numbered list of options (mark a recommendation if there is one) so the user can answer with just a number. Add a final "other" option only when the choices are not exhaustive
 
 ## Go architecture: no boilerplate classes
 
