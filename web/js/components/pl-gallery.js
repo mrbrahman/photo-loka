@@ -306,7 +306,7 @@ class PlGallery extends HTMLElement {
   #attachAlbumListeners(album) {
     if (album.dataset.listenersAttached) return;
     album.dataset.listenersAttached = '1';
-    album.addEventListener('pl-album-height-changed', this.#handleAlbumHeightChange);
+    album.addEventListener('pl-album-layout-changed', this.#handleAlbumLayoutChange);
     album.addEventListener('pl-album-empty', this.#removeAlbum);
     album.addEventListener('pl-album-item-selected', this.#handleItemsSelected);
   }
@@ -657,10 +657,12 @@ class PlGallery extends HTMLElement {
     this.shadowRoot.getElementById('empty-trash-btn').disabled = totalItems === 0;
   }
 
-  #handleAlbumHeightChange = () => {
-    // With normal flow (flex column) for day-sections + albums, the browser
-    // recomputes layout after a child height change. We just need to repaint
-    // visible thumbs and refresh the index geometry.
+  #handleAlbumLayoutChange = () => {
+    // An album's layout changed (items removed; the height may or may not have
+    // changed). With normal flow (flex column) for day-sections + albums, the
+    // browser recomputes layout after a child height change. We just need to
+    // repaint visible thumbs (items may have shifted even if the height did not)
+    // and refresh the index geometry.
     this.#layout.selectivelyPaint();
     this.#layout.refreshIndexLayout();
     setTimeout(() => {
@@ -689,7 +691,7 @@ class PlGallery extends HTMLElement {
       }
     }
 
-    this.#handleAlbumHeightChange();
+    this.#handleAlbumLayoutChange();
   }
 
   // --- Drag-select sweep -------------------------------------------------

@@ -222,9 +222,8 @@ class PlAlbum extends HTMLElement {
       return; // nothing else to do here
     }
 
-    // album is not empty, see if height changes are needed
+    // album is not empty, re-calc layout and tell the wrapper to repaint
 
-    let lastAlbumHeight = this.album_height;
     // re-calc layout
     this.#doLayout();
 
@@ -238,12 +237,12 @@ class PlAlbum extends HTMLElement {
     // recompute time window since min/max items may have changed
     this.#refreshTimeWindow();
 
-    // if there is any height change resulting from this delete, fire an event, so 
-    // the wrapper pl-gallery can paint as needed
-    if(lastAlbumHeight != this.album_height){
-      let albumHeightChangeEvent = new Event('pl-album-height-changed');
-      this.dispatchEvent(albumHeightChangeEvent);
-    }
+    // Always fire, even if album_height is unchanged. Items after a deleted one
+    // shift position without changing the height (e.g. a row is still partly
+    // full), and with selective painting the wrapper pl-gallery is what moves
+    // the thumbs to their new positions. Firing only on a height change left a
+    // hole where the item was until the next scroll.
+    this.dispatchEvent(new Event('pl-album-layout-changed'));
   }
 
   unselectSelectedItems(){
