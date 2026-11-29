@@ -28,9 +28,12 @@ when a task touches product behavior.
 - **Collection**: a set of albums (e.g. "My family pics").
 - **Indexing**: reading media, cataloguing metadata, generating thumbnails. It
   runs as a staged pipeline of per-stage queues with resource gating.
-- **Frame**: a browser registered by IP as a digital photo frame. It is driven
-  by a search query, a reset cron and a daily pause range, and is served at
-  `/frame.html`. Frame IPs bypass auth on media routes.
+- **Frame**: a browser paired as a digital photo frame. It is driven by a
+  search query, a reset cron and a daily pause range, and is served at
+  `/frame.html`. An unpaired browser requests pairing (admins get a push
+  notification and approve it in Admin > Frames); the frame then holds an
+  opaque token in an HttpOnly cookie (hash in `frames.token_hash`), which
+  bypasses user auth on media routes.
 
 ## Stack and deployment
 

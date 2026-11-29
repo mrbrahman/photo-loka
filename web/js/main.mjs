@@ -43,6 +43,7 @@ import './components/pl-map.js';
 import './components/pl-item-info.js';
 import './components/pl-face-thumb.js';
 import './components/pl-frame-item.js';
+import './components/pl-frame-dialog.js';
 import './components/pl-frame-manager.js';
 import './components/pl-admin-settings.js';
 import './components/pl-admin-indexer.js';

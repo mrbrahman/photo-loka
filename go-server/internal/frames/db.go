@@ -3,6 +3,7 @@ package frames
 import (
 	"database/sql"
 	"fmt"
+	"time"
 
 	"photo-loka/internal/database"
 )
@@ -10,25 +11,49 @@ import (
 // Frame represents a digital photo frame configuration stored in the database.
 type Frame struct {
 	FrameID         int64   `json:"frame_id"`
-	FrameIPAddr     string  `json:"frame_ip_addr"`
 	FrameName       string  `json:"frame_name"`
 	CollectionID    *int64  `json:"collection_id"`
 	SearchStr       string  `json:"search_str"`
 	DisplayOrder    *string `json:"display_order"`
 	DailyPauseRange *string `json:"daily_pause_range"`
 	ResetSchedule   *string `json:"reset_schedule"`
+
+	// TokenHash is the SHA-256 (hex) of the frame's token; nil when the frame
+	// is not paired. Never serialized. PairedAt is when the token was issued.
+	TokenHash *string `json:"-"`
+	PairedAt  *string `json:"-"`
+}
+
+// frameColumns is the column list shared by the SELECTs below; scanFrame reads
+// it in the same order.
+const frameColumns = `frame_id, frame_name, collection_id, search_str,
+	display_order, daily_pause_range, reset_schedule, token_hash, paired_at`
+
+type rowScanner interface{ Scan(dest ...any) error }
+
+func scanFrame(r rowScanner, f *Frame) error {
+	return r.Scan(
+		&f.FrameID,
+		&f.FrameName,
+		&f.CollectionID,
+		&f.SearchStr,
+		&f.DisplayOrder,
+		&f.DailyPauseRange,
+		&f.ResetSchedule,
+		&f.TokenHash,
+		&f.PairedAt,
+	)
 }
 
 // Create inserts a new frame and returns the new frame_id.
 func Create(frame *Frame) (int64, error) {
 	query := `
 		INSERT INTO frames (
-			frame_ip_addr, frame_name, collection_id, search_str,
+			frame_name, collection_id, search_str,
 			display_order, daily_pause_range, reset_schedule
-		) VALUES (?, ?, ?, ?, ?, ?, ?)`
+		) VALUES (?, ?, ?, ?, ?, ?)`
 
 	result, err := database.DB.Exec(query,
-		frame.FrameIPAddr,
 		frame.FrameName,
 		frame.CollectionID,
 		frame.SearchStr,
@@ -50,12 +75,7 @@ func Create(frame *Frame) (int64, error) {
 
 // GetAll returns all frame records.
 func GetAll() ([]Frame, error) {
-	query := `
-		SELECT frame_id, frame_ip_addr, frame_name, collection_id,
-			   search_str, display_order, daily_pause_range, reset_schedule
-		FROM frames`
-
-	rows, err := database.DB.Query(query)
+	rows, err := database.DB.Query(`SELECT ` + frameColumns + ` FROM frames`)
 	if err != nil {
 		return nil, fmt.Errorf("querying frames: %w", err)
 	}
@@ -64,16 +84,7 @@ func GetAll() ([]Frame, error) {
 	var results []Frame
 	for rows.Next() {
 		var frame Frame
-		if err := rows.Scan(
-			&frame.FrameID,
-			&frame.FrameIPAddr,
-			&frame.FrameName,
-			&frame.CollectionID,
-			&frame.SearchStr,
-			&frame.DisplayOrder,
-			&frame.DailyPauseRange,
-			&frame.ResetSchedule,
-		); err != nil {
+		if err := scanFrame(rows, &frame); err != nil {
 			return nil, fmt.Errorf("scanning frame: %w", err)
 		}
 		results = append(results, frame)
@@ -89,25 +100,11 @@ func GetAll() ([]Frame, error) {
 	return results, nil
 }
 
-// GetByID returns a single frame by ID.
+// GetByID returns a single frame by ID (nil, nil if it does not exist).
 func GetByID(frameID int64) (*Frame, error) {
-	query := `
-		SELECT frame_id, frame_ip_addr, frame_name, collection_id,
-			   search_str, display_order, daily_pause_range, reset_schedule
-		FROM frames
-		WHERE frame_id = ?`
-
 	frame := &Frame{}
-	err := database.DB.QueryRow(query, frameID).Scan(
-		&frame.FrameID,
-		&frame.FrameIPAddr,
-		&frame.FrameName,
-		&frame.CollectionID,
-		&frame.SearchStr,
-		&frame.DisplayOrder,
-		&frame.DailyPauseRange,
-		&frame.ResetSchedule,
-	)
+	err := scanFrame(database.DB.QueryRow(
+		`SELECT `+frameColumns+` FROM frames WHERE frame_id = ?`, frameID), frame)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -118,11 +115,31 @@ func GetByID(frameID int64) (*Frame, error) {
 	return frame, nil
 }
 
+// setToken stores (or, with a nil hash, clears) the frame's token hash and
+// stamps paired_at.
+func setToken(frameID int64, hash *string) error {
+	var pairedAt any
+	if hash != nil {
+		pairedAt = time.Now().Format("2006-01-02 15:04:05")
+	}
+	result, err := database.DB.Exec(
+		`UPDATE frames SET token_hash = ?, paired_at = ? WHERE frame_id = ?`,
+		hash, pairedAt, frameID)
+	if err != nil {
+		return fmt.Errorf("updating token for frame %d: %w", frameID, err)
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return fmt.Errorf("checking rows affected: %w", err)
+	} else if n == 0 {
+		return fmt.Errorf("frame %d not found", frameID)
+	}
+	return nil
+}
+
 // Update updates an existing frame by ID.
 func Update(frameID int64, frame *Frame) error {
 	query := `
 		UPDATE frames SET
-			frame_ip_addr = ?,
 			frame_name = ?,
 			collection_id = ?,
 			search_str = ?,
@@ -132,7 +149,6 @@ func Update(frameID int64, frame *Frame) error {
 		WHERE frame_id = ?`
 
 	result, err := database.DB.Exec(query,
-		frame.FrameIPAddr,
 		frame.FrameName,
 		frame.CollectionID,
 		frame.SearchStr,

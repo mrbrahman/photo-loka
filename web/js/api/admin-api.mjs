@@ -77,16 +77,6 @@ export async function getAllFrames() {
   return await res.json();
 }
 
-export async function createFrame(data) {
-  let res = await authenticatedFetch('/api/admin/createNewFrame', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data)
-  });
-  if (!res.ok) return throwError(res);
-  return await res.json();
-}
-
 export async function updateFrame(frameId, data) {
   let res = await authenticatedFetch(`/api/admin/updateFrame/${frameId}`, {
     method: 'PUT',
@@ -113,6 +103,45 @@ export async function pauseFrame(frameId, resumeAtSchedule) {
 export async function resumeFrame(frameId) {
   let res = await authenticatedFetch(`/api/admin/resumeFrame/${frameId}`, { method: 'POST' });
   if (!res.ok) return throwError(res);
+}
+
+// Revokes the frame's token and keeps its configuration; the physical frame
+// goes back to showing a pairing code.
+export async function unpairFrame(frameId) {
+  let res = await authenticatedFetch(`/api/admin/unpairFrame/${frameId}`, { method: 'POST' });
+  if (!res.ok) return throwError(res);
+}
+
+// Pending pairing requests: [{ id, code, ip, user_agent, created_at, waiting }].
+export async function getFrameRequests() {
+  let res = await authenticatedFetch('/api/admin/getFrameRequests');
+  if (!res.ok) return throwError(res);
+  return await res.json();
+}
+
+// Approves a pairing request. Without attach_frame_id in data a new frame is
+// created from it; with it, that existing frame is updated and re-paired.
+// Resolves { frame_id }.
+export async function approveFrameRequest(requestId, data) {
+  let res = await authenticatedFetch(`/api/admin/approveFrameRequest/${requestId}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  });
+  if (!res.ok) return throwError(res);
+  return await res.json();
+}
+
+export async function rejectFrameRequest(requestId) {
+  let res = await authenticatedFetch(`/api/admin/rejectFrameRequest/${requestId}`, { method: 'POST' });
+  if (!res.ok) return throwError(res);
+}
+
+// Change signals ({type: 'requests' | 'frames'}) for the Frames page, which
+// refetches on each one. Authenticated by the refreshToken cookie, like the
+// pipeline stream.
+export function openFrameEvents() {
+  return new EventSource('/api/admin/frameEvents');
 }
 
 // --- Collections ---

@@ -1,80 +1,71 @@
 :host {
   display: block;
 }
-sl-input::part(input)::placeholder {
-  color: var(--text-placeholder);
-  opacity: 1;
-}
-.frame-row {
+
+.card {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
   margin-bottom: 0.75rem;
+  background: var(--bg-surface);
   border: 1px solid var(--border-primary);
   border-radius: var(--sl-border-radius-medium);
-  background: var(--bg-surface);
 }
-.row-summary {
+
+.main {
+  flex: 1;
+  min-width: 0;
+}
+
+.title-row {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  width: 100%;
-  padding-right: 1rem;
-}
-.info-group {
-  text-align: left;
-}
-.status-group {
-  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
+  margin-bottom: 0.25rem;
 }
+
 .title {
   font-weight: bold;
   font-size: 1.125rem;
   color: var(--text-primary);
 }
-.subtitle {
-  font-family: Consolas, var(--sl-font-mono);
+
+.meta {
   font-size: 0.875rem;
   color: var(--text-secondary);
-}
-.edit-form {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 1rem;
-  padding: 1rem;
-  border-top: 1px solid var(--border-secondary);
-}
-@media (min-width: 500px) {
-  .edit-form {
-    grid-template-columns: 1fr 1fr;
-  }
-}
-.full-width {
-  grid-column: 1 / -1;
-}
-.preview-section {
-  margin-top: 1rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--border-primary);
-}
-.preview-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 1rem;
-}
-.preview-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
-  gap: 0.5rem;
-}
-.preview-item {
-  aspect-ratio: 1;
-  background: var(--bg-surface-alt);
-  border-radius: 4px;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.preview-item img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+
+.mono {
+  font-family: Consolas, var(--sl-font-mono);
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+sl-icon-button.danger::part(base) {
+  color: var(--sl-color-danger-600);
+}
+
+/* Phone: actions drop below the details */
+@media (max-width: 640px) {
+  .card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .actions {
+    justify-content: flex-start;
+  }
 }

@@ -106,17 +106,20 @@ This system turns any web browser into a centrally managed digital photo frame.
 
 If a device can open a browser — TV, tablet, old laptop, Android TV box — it can become a live photo frame.
 
-All that you do is register the "frame"
+All that you do is open `http://<server-ip>/frame.html` in the device's browser. It shows a pairing code, and every admin with notifications enabled gets a push notification. Open Admin > Frames, check that the code matches the one on the frame, and approve the request.
 
 ![Frame Setup](web/assets/frame-setup.png)
 
-Specify the 
-* IP address
+When approving, you either create a new frame or attach the request to an existing one (for example to replace a TV and keep its settings), and specify
+* A name and the collection to show
 * A search criteria (refer to 'search photos' in [UI features](#ui-features))
+* A display order
 * A reset schedule (crontab format) - to auto-refresh the playlist for the frame
 * Daily Pause range - to auto pause the frame during that time period
 
-The frame is setup, and available at `http://<server-ip>/frame.html`
+The frame then starts by itself. A paired frame is identified by a secret token kept in the browser (an HttpOnly cookie), not by its IP address. In Admin > Frames you can see whether each frame is online, pause or resume it, edit it, or unpair it (the device goes back to showing a pairing code and its settings are kept). Deleting a frame also unpairs it.
+
+Frames paired before this change (identified by IP) keep their settings but show as "Not paired": open `/frame.html` on each device and attach its request to the existing frame.
 
 Traditional frames are static and manual. This is dynamic, automated, and server-controlled.
 

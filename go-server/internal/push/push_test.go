@@ -298,3 +298,28 @@ func TestSendOptions_TTLAndIdentity(t *testing.T) {
 		t.Errorf("unexpected VAPID identity in options: %+v", o)
 	}
 }
+
+// TestAdminDevices: only devices of enabled admins are returned.
+func TestAdminDevices(t *testing.T) {
+	openTestDB(t)
+	mustExec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := database.DB.Exec(q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	mustExec(`INSERT INTO users (user_id, username, password_hash, role) VALUES (1,'adm','x','admin'),(2,'usr','x','user'),(3,'off','x','admin')`)
+	mustExec(`UPDATE users SET disabled_at = datetime('now') WHERE user_id = 3`)
+	for i, uid := range []int{1, 2, 3} {
+		mustExec(`INSERT INTO push_devices (user_id, endpoint, p256dh, auth) VALUES (?, ?, 'k', 'a')`,
+			uid, "https://push.example/"+string(rune('a'+i)))
+	}
+
+	got, err := adminDevices()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].UserID != 1 {
+		t.Errorf("adminDevices = %+v, want only the enabled admin's device", got)
+	}
+}

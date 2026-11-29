@@ -24,6 +24,13 @@ type Payload struct {
 	Body         string `json:"body"`
 	CollectionID int64  `json:"collectionId"`
 	Query        string `json:"query"`
+	// URL, when set, is the in-app route the click opens instead of the
+	// collection search built from CollectionID + Query. Tag, when set, is the
+	// notification tag; notifications sharing a tag replace each other, so a
+	// unique Tag makes each notification stack. Both are optional and used by
+	// notification kinds that are not a collection search (e.g. frame pairing).
+	URL string `json:"url,omitempty"`
+	Tag string `json:"tag,omitempty"`
 }
 
 // maxSendConcurrency bounds how many pushes are in flight at once so a large
@@ -136,9 +143,18 @@ func deliver(payload []byte, devices []device) []deliveryResult {
 // batch-end path) is never blocked on network I/O. A nil/empty device set or a
 // marshal error is a no-op (logged). Does nothing if Init has not produced a
 // keypair.
-func NotifyAll(p Payload) {
+func NotifyAll(p Payload) { notify(p, allDevices) }
+
+// NotifyAdmins is NotifyAll restricted to devices whose user currently has the
+// admin role (and is not disabled). The role is read at send time, so a demoted
+// or disabled user stops receiving these immediately.
+func NotifyAdmins(p Payload) { notify(p, adminDevices) }
+
+// notify marshals p and delivers it, asynchronously, to the devices returned by
+// load.
+func notify(p Payload, load func() ([]device, error)) {
 	if vapidPrivateKey == "" {
-		pushLogger().Warn("NotifyAll called before VAPID keys were initialized")
+		pushLogger().Warn("notify called before VAPID keys were initialized")
 		return
 	}
 	payload, err := json.Marshal(p)
@@ -147,7 +163,7 @@ func NotifyAll(p Payload) {
 		return
 	}
 	go func() {
-		devices, err := allDevices()
+		devices, err := load()
 		if err != nil {
 			pushLogger().Error("loading devices for notify failed", "error", err)
 			return

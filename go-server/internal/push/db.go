@@ -115,9 +115,24 @@ func deleteDeviceForUser(userID int64, endpoint string) error {
 // allDevices returns every opted-in device (the notification audience is all
 // devices, per the shared-family model). Order is by id for determinism.
 func allDevices() ([]device, error) {
-	rows, err := database.DB.Query(
-		`SELECT id, user_id, endpoint, p256dh, auth FROM push_devices ORDER BY id`,
+	return queryDevices(`SELECT id, user_id, endpoint, p256dh, auth FROM push_devices ORDER BY id`)
+}
+
+// adminDevices returns the opted-in devices of enabled admin users.
+func adminDevices() ([]device, error) {
+	return queryDevices(
+		`SELECT d.id, d.user_id, d.endpoint, d.p256dh, d.auth
+		   FROM push_devices d
+		   JOIN users u ON u.user_id = d.user_id
+		  WHERE u.role = 'admin' AND u.disabled_at IS NULL
+		  ORDER BY d.id`,
 	)
+}
+
+// queryDevices runs a device-listing query (columns id, user_id, endpoint,
+// p256dh, auth) and scans the rows.
+func queryDevices(query string) ([]device, error) {
+	rows, err := database.DB.Query(query)
 	if err != nil {
 		return nil, fmt.Errorf("loading push devices: %w", err)
 	}

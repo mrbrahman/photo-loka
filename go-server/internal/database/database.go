@@ -130,6 +130,7 @@ func runMigrations() error {
 		{version: 18, filename: "migrations/018-web-push.sql"},
 		{version: 19, filename: "migrations/019-face-suggestions-config.sql"},
 		{version: 20, filename: "migrations/020-user-management.sql"},
+		{version: 21, filename: "migrations/021-frame-pairing.sql"},
 	}
 
 	for _, m := range migrations {

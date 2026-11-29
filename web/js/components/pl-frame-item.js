@@ -1,66 +1,39 @@
-import { notify, showConfirmDialog } from '../utils.mjs';
-import { serialize } from 'shoelace/utilities/form.js';
-import { searchItems } from '../api/search-api.mjs';
-import { createFrame, updateFrame, deleteFrame, pauseFrame, resumeFrame } from '../api/admin-api.mjs';
+import { notify, showConfirmDialog, escapeHtml, timeAgo } from '../utils.mjs';
+import { deleteFrame, pauseFrame, resumeFrame, unpairFrame } from '../api/admin-api.mjs';
 
 import sheet from "./styles/pl-frame-item.css" with { type: "css" };
 
+// One frame, read-only. Settings are edited in the shared pl-frame-dialog
+// (this card fires `pl-frame-edit`). Actions (pause, resume, unpair, delete)
+// call the server and then fire `pl-frame-changed`; the manager refetches, so
+// what the card shows always comes from the server, never from local patching.
 class PlFrameItem extends HTMLElement {
   #data = {};
+  #collectionName = '';
 
   static template = document.createElement('template');
   static {
     this.template.innerHTML = // html
     `
-      <sl-details class="frame-row">
-        <div slot="summary" class="row-summary">
-          <div class="info-group">
-            <div class="title" id="title-display"></div>
-            <div class="subtitle" id="ip-display"></div>
+      <div class="card">
+        <div class="main">
+          <div class="title-row">
+            <span class="title" id="title"></span>
+            <sl-badge id="state-badge" pill></sl-badge>
+            <sl-badge id="conn-badge" pill></sl-badge>
           </div>
-          <div class="status-group">
-            <sl-badge id="status-badge" pill></sl-badge>
-            <sl-icon-button id="pause-btn" name="pause-circle" label="Pause" style="display: none;"></sl-icon-button>
-            <sl-icon-button id="resume-btn" name="play-circle" label="Resume" style="display: none;"></sl-icon-button>
-          </div>
+          <div class="meta" id="collection"></div>
+          <div class="meta mono" id="search"></div>
+          <div class="meta" id="seen"></div>
         </div>
-
-        <form class="edit-form" id="form">
-          <sl-input id="name" name="frame_name" label="Frame Name" size="small" required></sl-input>
-          <sl-input id="ip" name="frame_ip_addr" label="IP Address" size="small" required></sl-input>
-          
-          <sl-select id="collection" name="collection_id" label="Collection" size="small">
-            <sl-option value="">All Collections</sl-option>
-            <sl-option value="1">Family Pics</sl-option>
-          </sl-select>
-          
-          <sl-select id="order" name="display_order" label="Display Order" size="small">
-            <sl-option value="ASC">Date (Oldest First)</sl-option>
-            <sl-option value="DESC">Date (Newest First)</sl-option>
-            <sl-option value="RANDOM">Random</sl-option>
-          </sl-select>
-          
-          <sl-input id="search" name="search_str" label="Search Query" size="small" class="full-width" required></sl-input>
-          
-          <sl-input id="pause" name="daily_pause_range" label="Daily Pause (HH:mm-HH:mm)" size="small" placeholder="22:00-06:00"></sl-input>
-          <sl-input id="cron" name="reset_schedule" label="Reset Schedule (Cron)" size="small" placeholder="0 0 * * *"></sl-input>
-
-          <div class="preview-section full-width">
-            <div class="preview-header">
-              <h4 style="margin: 0;">Preview</h4>
-              <sl-button size="small" type="button" id="load-preview-btn">
-                Load Preview
-              </sl-button>
-            </div>
-            <div id="preview-grid" style="display: none;"></div>
-          </div>
-
-          <div class="full-width" style="display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.5rem;">
-            <sl-button size="small" variant="danger" outline type="button" id="delete-btn">Delete</sl-button>
-            <sl-button size="small" variant="primary" type="submit" id="save-btn">Save Changes</sl-button>
-          </div>
-        </form>
-      </sl-details>
+        <div class="actions">
+          <sl-icon-button id="pause-btn" name="pause-circle" label="Pause" title="Pause"></sl-icon-button>
+          <sl-icon-button id="resume-btn" name="play-circle" label="Resume" title="Resume"></sl-icon-button>
+          <sl-icon-button id="edit-btn" name="pencil" label="Edit" title="Edit"></sl-icon-button>
+          <sl-icon-button id="unpair-btn" name="link-45deg" label="Unpair" title="Unpair"></sl-icon-button>
+          <sl-icon-button id="delete-btn" name="trash" label="Delete" title="Delete" class="danger"></sl-icon-button>
+        </div>
+      </div>
     `;
   }
 
@@ -72,13 +45,16 @@ class PlFrameItem extends HTMLElement {
 
   set data(value) {
     this.#data = value;
-    if (this.shadowRoot.firstChild) {
-      this.#updateDisplay();
-    }
+    if (this.shadowRoot.firstChild) this.#updateDisplay();
   }
 
   get data() {
     return this.#data;
+  }
+
+  set collectionName(value) {
+    this.#collectionName = value;
+    if (this.shadowRoot.firstChild) this.#updateDisplay();
   }
 
   connectedCallback() {
@@ -87,190 +63,117 @@ class PlFrameItem extends HTMLElement {
     this.#setupEventListeners();
   }
 
+  // Re-renders relative times ("5 minutes ago") without new data.
+  refresh() {
+    if (this.shadowRoot.firstChild) this.#updateDisplay();
+  }
+
+  #el(id) { return this.shadowRoot.getElementById(id); }
+
   #updateDisplay() {
-    const { frame_name, frame_ip_addr, collection_id, search_str, display_order, daily_pause_range, reset_schedule, autoPause, manualPause } = this.#data;
-    
-    this.shadowRoot.getElementById('title-display').textContent = frame_name || 'Unnamed Frame';
-    this.shadowRoot.getElementById('ip-display').textContent = frame_ip_addr || '0.0.0.0';
-    
-    const statusBadge = this.shadowRoot.getElementById('status-badge');
-    const pauseBtn = this.shadowRoot.getElementById('pause-btn');
-    const resumeBtn = this.shadowRoot.getElementById('resume-btn');
-    
-    if (!frame_ip_addr) {
-      statusBadge.variant = 'neutral';
-      statusBadge.textContent = 'Pending';
-      pauseBtn.style.display = 'none';
-      resumeBtn.style.display = 'none';
-    } else if (manualPause.paused) {
-      statusBadge.variant = 'warning';
-      statusBadge.textContent = `Paused (${manualPause.resumeAtSchedule ? "auto-resume" : "manual-resume"})`;
-      pauseBtn.style.display = 'none';
-      resumeBtn.style.display = 'inline-block';
-    } else if (autoPause.paused) {
-      statusBadge.variant = 'warning';
-      statusBadge.textContent = 'Paused (auto)';
-      pauseBtn.style.display = 'none';
-      resumeBtn.style.display = 'inline-block';
+    const d = this.#data;
+    const manual = d.manualPause?.paused;
+    const auto = d.autoPause?.paused;
+
+    this.#el('title').textContent = d.frame_name || 'Unnamed frame';
+    this.#el('collection').textContent = this.#collectionName || 'All collections';
+    this.#el('search').textContent = d.search_str || '';
+
+    const state = this.#el('state-badge');
+    const conn = this.#el('conn-badge');
+    if (!d.paired) {
+      state.variant = 'neutral';
+      state.textContent = 'Not paired';
+      conn.hidden = true;
     } else {
-      statusBadge.variant = 'success';
-      statusBadge.textContent = 'Active';
-      pauseBtn.style.display = 'inline-block';
-      resumeBtn.style.display = 'none';
+      if (manual) {
+        state.variant = 'warning';
+        state.textContent = `Paused (${d.manualPause.resumeAtSchedule ? 'auto-resume' : 'manual-resume'})`;
+      } else if (auto) {
+        state.variant = 'warning';
+        state.textContent = 'Paused (daily range)';
+      } else {
+        state.variant = 'success';
+        state.textContent = 'Active';
+      }
+      conn.hidden = false;
+      conn.variant = d.online ? 'success' : 'neutral';
+      conn.textContent = d.online ? 'Online' : 'Offline';
     }
-    
-    this.shadowRoot.getElementById('name').value = frame_name || '';
-    this.shadowRoot.getElementById('ip').value = frame_ip_addr || '';
-    this.shadowRoot.getElementById('collection').value = collection_id || '';
-    this.shadowRoot.getElementById('search').value = search_str || '';
-    this.shadowRoot.getElementById('order').value = display_order || 'RANDOM';
-    this.shadowRoot.getElementById('pause').value = daily_pause_range || '';
-    this.shadowRoot.getElementById('cron').value = reset_schedule || '';
+
+    const seen = this.#el('seen');
+    seen.textContent = !d.paired ? 'Waiting for a device to pair'
+      : d.online ? `${d.numItems ?? 0} items`
+      : d.lastSeen ? `Last seen ${timeAgo(d.lastSeen)}`
+      : 'Not seen since the server started';
+
+    this.#el('pause-btn').hidden = !d.paired || manual || auto;
+    this.#el('resume-btn').hidden = !manual;
+    this.#el('unpair-btn').hidden = !d.paired;
+  }
+
+  #changed() {
+    this.dispatchEvent(new CustomEvent('pl-frame-changed', { bubbles: true, composed: true }));
+  }
+
+  async #run(action, failure) {
+    try {
+      await action();
+      this.#changed();
+    } catch (err) {
+      notify(escapeHtml(err?.error?.message || failure), 'error');
+      console.error(err);
+    }
   }
 
   #setupEventListeners() {
-    const form = this.shadowRoot.getElementById('form');
-    const loadBtn = this.shadowRoot.getElementById('load-preview-btn');
-    const previewGrid = this.shadowRoot.getElementById('preview-grid');
-    
-    // Update header when form fields change
-    const nameInput = this.shadowRoot.getElementById('name');
-    const ipInput = this.shadowRoot.getElementById('ip');
-    
-    nameInput.addEventListener('input', () => {
-      this.shadowRoot.getElementById('title-display').textContent = nameInput.value || 'Unnamed Frame';
-    });
-    
-    ipInput.addEventListener('input', () => {
-      this.shadowRoot.getElementById('ip-display').textContent = ipInput.value || '0.0.0.0';
-    });
-    
-    loadBtn.addEventListener('click', async () => {
-      const searchStr = this.shadowRoot.getElementById('search').value;
-      if (!searchStr) {
-        notify('Enter a search query first', 'warning');
-        return;
-      }
-
-      loadBtn.loading = true;
-      try {
-        const results = await searchItems(
-          this.shadowRoot.getElementById('collection').value || null,
-          searchStr
-        );
-        const items = results.flatMap(album => album.items).slice(0, 6);
-        
-        previewGrid.innerHTML = items.map(item => `
-          <div class="preview-item">
-            <img src="/api/getThumbnail?uuid=${item.uuid}&height=100" alt="">
-          </div>
-        `).join('');
-        
-        previewGrid.style.display = 'grid';
-        loadBtn.style.display = 'none';
-      } catch (error) {
-        notify('Failed to load preview', 'danger');
-      } finally {
-        loadBtn.loading = false;
-      }
+    this.#el('edit-btn').addEventListener('click', () => {
+      this.dispatchEvent(new CustomEvent('pl-frame-edit', {
+        bubbles: true, composed: true, detail: { frame: this.#data }
+      }));
     });
 
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const saveBtn = this.shadowRoot.getElementById('save-btn');
-      saveBtn.loading = true;
-      
-      try {
-        const data = serialize(form);
-        data.collection_id = data.collection_id === 'null' ? null : parseInt(data.collection_id);
-        
-        if (this.#data.frame_id) {
-          // Update existing frame
-          await updateFrame(this.#data.frame_id, data);
-          Object.assign(this.#data, data);
-          notify('Frame saved successfully!', 'success');
-        } else {
-          // Create new frame
-          const { frame_id } = await createFrame(data);
-          const newFrame = { ...data, frame_id };
-          
-          notify('Frame saved successfully!', 'success');
-          this.dispatchEvent(new CustomEvent('pl-frame-saved', { 
-            bubbles: true, 
-            composed: true,
-            detail: { frame: newFrame }
-          }));
-        }
-      } catch (error) {
-        notify('Failed to save frame', 'danger');
-        console.error(error);
-      } finally {
-        saveBtn.loading = false;
-      }
-    });
-
-    this.shadowRoot.getElementById('delete-btn').addEventListener('click', async () => {
-      if (!confirm(`Delete ${this.#data.frame_name}?`)) return;
-      
-      try {
-        await deleteFrame(this.#data.frame_id);
-        notify('Frame deleted', 'warning');
-        this.dispatchEvent(new CustomEvent('pl-frame-deleted', { bubbles: true, composed: true }));
-      } catch (error) {
-        notify('Failed to delete frame', 'danger');
-        console.error(error);
-      }
-    });
-
-    this.shadowRoot.getElementById('pause-btn').addEventListener('click', (e) => {
-      e.stopPropagation();
-      
-      if (this.#data.daily_pause_range) {
-        showConfirmDialog(
-          'Pause Frame', 
-          `Should the pause end at the scheduled time (${this.#data.daily_pause_range})?`,
+    this.#el('pause-btn').addEventListener('click', async () => {
+      const range = this.#data.daily_pause_range;
+      let resumeAtSchedule = false;
+      if (range) {
+        const choice = await showConfirmDialog(
+          'Pause frame',
+          `Should the pause end at the scheduled time (${escapeHtml(range)})?`,
           'Yes (auto-resume)',
           'No (manual-resume)'
-        )
-        .then(resumeAtSchedule => {
-          if(resumeAtSchedule) this.#pauseFrame(resumeAtSchedule === 1 ? true : false);
-        })
-        .catch((err) => {
-          notify('Dialog error', 'danger');
-        });
-
-      } else {
-        this.#pauseFrame(false);
+        );
+        if (!choice) return;
+        resumeAtSchedule = choice === 1;
       }
+      this.#run(() => pauseFrame(this.#data.frame_id, resumeAtSchedule), 'Failed to pause frame');
     });
 
-    this.shadowRoot.getElementById('resume-btn').addEventListener('click', async (e) => {
-      e.stopPropagation();
-      
-      try {
-        await resumeFrame(this.#data.frame_id);
-        this.#data.manualPause.paused = false;
-        this.#data.manualPause.resumeAtSchedule = null;
-        this.#updateDisplay();
-        notify('Frame resumed', 'success');
-      } catch (error) {
-        notify('Failed to resume frame', 'danger');
-        console.error(error);
-      }
+    this.#el('resume-btn').addEventListener('click', () => {
+      this.#run(() => resumeFrame(this.#data.frame_id), 'Failed to resume frame');
     });
-  }
 
-  async #pauseFrame(resumeAtSchedule) {
-    try {
-      await pauseFrame(this.#data.frame_id, resumeAtSchedule);
-      this.#data.manualPause.paused = true;
-      this.#data.manualPause.resumeAtSchedule = resumeAtSchedule;
-      this.#updateDisplay();
-      notify('Frame paused', 'success');
-    } catch (error) {
-      notify('Failed to pause frame', 'danger');
-      console.error(error);
-    }
+    this.#el('unpair-btn').addEventListener('click', async () => {
+      const choice = await showConfirmDialog(
+        'Unpair frame',
+        `<b>${escapeHtml(this.#data.frame_name)}</b> will stop showing photos and ask to be paired again. Its settings are kept.`,
+        'Unpair',
+        'Cancel'
+      );
+      if (choice !== 1) return;
+      this.#run(() => unpairFrame(this.#data.frame_id), 'Failed to unpair frame');
+    });
+
+    this.#el('delete-btn').addEventListener('click', async () => {
+      const choice = await showConfirmDialog(
+        'Delete frame',
+        `Delete <b>${escapeHtml(this.#data.frame_name)}</b>? The device will stop and the frame's settings are removed.`,
+        'Delete',
+        'Cancel'
+      );
+      if (choice !== 1) return;
+      this.#run(() => deleteFrame(this.#data.frame_id), 'Failed to delete frame');
+    });
   }
 }
 

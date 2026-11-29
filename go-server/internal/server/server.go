@@ -72,7 +72,7 @@ func setupRoutes() {
 	authnGroup := router.Group("/api/authn")
 	authn.RegisterRoutes(authnGroup)
 
-	// Public frame routes (no auth required)
+	// Frame routes (no user auth; slideshow routes need a paired frame's token)
 	frames.RegisterPublicRoutes(&router.RouterGroup)
 
 	// Public API routes (authenticated but non-admin)
@@ -97,9 +97,13 @@ func setupRoutes() {
 		account.RegisterRoutes(apiGroup)
 	}
 
-	// Media routes (with frame IP bypass)
+	// Media routes (paired frames, identified by their token cookie, bypass
+	// user auth)
 	mediaGroup := router.Group("/api")
-	mediaGroup.Use(auth.MediaAuthMiddleware(frames.AllFrameIPs))
+	mediaGroup.Use(auth.MediaAuthMiddleware(func(c *gin.Context) bool {
+		_, ok := frames.FrameFromRequest(c)
+		return ok
+	}))
 	{
 		media.RegisterRoutes(mediaGroup)
 	}

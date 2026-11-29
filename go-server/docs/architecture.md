@@ -165,9 +165,12 @@ The Go server is a complete port of the Node.js Photo-Loka backend. It compiles 
 
 | File | Purpose |
 |------|---------|
-| `db.go` | FramesDB. Frame struct. CRUD: Create, GetAll, GetByID, Update, Delete. |
-| `manager.go` | In-memory frame state (map[ip]*FrameState). FrameState: Items, CurrIdx, AutoPause, ManualPause. LoadAllFrames (from DB, init state, schedule jobs). GetNextItem/GetPrevItem (check pause, cycle index). CreateFrame/UpdateFrame/DeleteFrame (DB + state + jobs). PauseFrame/ResumeFrame (manual). SetAutoPause (cron-driven). ReloadItemsForFrame (runs search query). SSE client management (RegisterSSEClient/UnregisterSSEClient/notifySSE). isInPauseWindow (HH:mm-HH:mm range check, supports overnight). |
-| `handler.go` | Public (/frame): GET /getNext, GET /getPrev, GET /events (SSE). Admin: POST /createNewFrame, POST /loadAllFrames, GET /getAllFrames, PUT /updateFrame/:id, DELETE /deleteFrame/:id, POST /pauseFrame/:id, POST /resumeFrame/:id. |
+| `db.go` | Frame struct (config + token hash). CRUD: Create, GetAll, GetByID, Update, Delete; setToken. |
+| `manager.go` | In-memory frame state (map[frame_id]*FrameState) and token index (hash -> frame_id). FrameState: Items, CurrIdx, AutoPause, ManualPause, LastSeen. LoadAllFrames (from DB, init state, schedule jobs). GetNextItem/GetPrevItem (check pause, cycle index). createFrame/UpdateFrame/DeleteFrame (DB + state + jobs). PauseFrame/ResumeFrame (manual). SetAutoPause (cron-driven). ReloadItemsForFrame (runs search query). SSE client management (RegisterSSEClient/UnregisterSSEClient/notifySSE). isInPauseWindow (HH:mm-HH:mm range check, supports overnight). |
+| `token.go` | Frame token auth: opaque token, SHA-256 hash stored, HttpOnly `frameToken` cookie (re-issued on use). FrameFromRequest, issueToken, UnpairFrame. |
+| `pairing.go` | In-memory pairing requests (code, per-IP and global limits, TTL once no event stream is open). CreateRequest (notifies admins via push.NotifyAdmins), ApproveRequest (create new frame or attach to existing), RejectRequest, ClaimRequest (issues the token). |
+| `admin_events.go` | Change signals for the admin Frames page (pending requests / frame status). |
+| `handler.go` | Frame (/frame): GET /getNext, /getPrev, /events (SSE; need a paired frame's token cookie); POST /pair/request, GET /pair/events (SSE), POST /pair/claim (no auth, `framePairId` cookie). Admin: POST /loadAllFrames, GET /getAllFrames, PUT /updateFrame/:id, DELETE /deleteFrame/:id, POST /pauseFrame/:id, /resumeFrame/:id, /unpairFrame/:id, GET /getFrameRequests, POST /approveFrameRequest/:id, /rejectFrameRequest/:id, GET /frameEvents (SSE). |
 
 ### internal/jobs/
 
@@ -249,7 +252,7 @@ Future: configurable DAG pipeline (see docs/pipeline-dag-design.md).
 |-------|-----------|---------|
 | `/api/authn` | None | Login, refresh, logout |
 | `/api/me` | JWT or API token | Own profile, password, sessions, API tokens |
-| `/frame` | None (IP-based auth for frames) | Frame getNext/getPrev/events |
+| `/frame` | Frame token cookie (pairing routes: none) | Frame getNext/getPrev/events, pairing |
 | `/api` | AuthMiddleware | All authenticated user endpoints |
 | `/api/admin` | AuthMiddleware + AdminMiddleware | Admin-only operations |
 | `/health` | None | Health check |

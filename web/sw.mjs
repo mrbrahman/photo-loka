@@ -43,7 +43,7 @@
 
 // Bump this version whenever you deploy frontend changes.
 // The browser compares sw.mjs byte-for-byte; a changed VERSION triggers an update.
-const VERSION = '4.44.4';
+const VERSION = '4.46.0';
 
 const CACHE_NAME = `photo-loka-${VERSION}`;
 
@@ -70,11 +70,13 @@ self.addEventListener('message', event => {
 // =============================================================================
 // Web Push notifications
 // =============================================================================
-// The server (on a finished indexing batch) delivers a JSON payload
-// { title, body, collectionId, query }. We render it as a notification; on
-// click we open/focus the PWA on the collection-scoped search route built from
-// collectionId + query (the server emits what to search, the client owns the
-// route format). See internal/push and internal/pipeline/batch_notify.go.
+// The server delivers a JSON payload { title, body, collectionId, query, url,
+// tag }. We render it as a notification. On click we open/focus the PWA on
+// `url` when present (e.g. the frame pairing request opens Admin > Frames), else
+// on the collection-scoped search route built from collectionId + query (the
+// server emits what to search, the client owns the route format). `tag`, when
+// present, overrides the per-collection tag so each notification stacks. See
+// internal/push, internal/pipeline/batch_notify.go and internal/frames.
 
 self.addEventListener('push', event => {
   // Parse the server JSON payload. Tolerate a non-JSON payload (e.g. a plain
@@ -97,9 +99,9 @@ self.addEventListener('push', event => {
       // Coalesce per collection: a newer batch for the same collection replaces
       // the previous notification instead of stacking (they all click through
       // to the same date(indexed_at) search anyway).
-      tag: p.collectionId != null ? `batch-${p.collectionId}` : 'photo-loka',
+      tag: p.tag || (p.collectionId != null ? `batch-${p.collectionId}` : 'photo-loka'),
       // Carry the structured fields through to the click handler.
-      data: { collectionId: p.collectionId, query: p.query }
+      data: { collectionId: p.collectionId, query: p.query, url: p.url }
     })
     .then(() => postPushReceipt({ shown: true }))
     .catch(err => {
@@ -123,7 +125,13 @@ async function postPushReceipt(receipt) {
 self.addEventListener('notificationclick', event => {
   event.notification.close();
   const data = event.notification.data || {};
-  const { collectionId, query } = data;
+  const { collectionId, query, url: targetUrl } = data;
+
+  // An explicit in-app route (hash route like '/#/admin/frames').
+  if (targetUrl) {
+    event.waitUntil(focusOrOpen(targetUrl));
+    return;
+  }
   if (!collectionId || !query) return;
 
   // Hash route the app understands; encode the query (it contains spaces,

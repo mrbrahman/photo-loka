@@ -33,14 +33,18 @@ type FrameState struct {
 	CurrIdx     int
 	AutoPause   PauseState
 	ManualPause ManualPauseState
+	LastSeen    time.Time // last request from the frame's browser (zero = never since startup)
 }
 
 // Frame management is package-level (single instance): in-memory frame states,
-// SSE clients, and cron scheduling. The two maps have separate guards.
+// SSE clients, token index and cron scheduling. State is keyed by frame_id (a
+// frame is identified by its token, not its address). The maps have separate
+// guards: framesMu covers frameStates and tokenIndex, sseMu covers sseClients.
 var (
 	framesMu    sync.RWMutex
-	frameStates = make(map[string]*FrameState) // ip -> state
-	sseClients  = make(map[string]chan string) // ip -> SSE channel
+	frameStates = make(map[int64]*FrameState) // frame_id -> state
+	tokenIndex  = make(map[string]int64)      // token hash -> frame_id (paired frames only)
+	sseClients  = make(map[int64]chan string) // frame_id -> SSE channel
 	sseMu       sync.Mutex
 )
 
@@ -57,22 +61,30 @@ func LoadAllFrames() error {
 		return fmt.Errorf("loading frames from DB: %w", err)
 	}
 
+	// Rebuild the in-memory state and token index from scratch so frames
+	// deleted from the DB do not linger.
+	framesMu.Lock()
+	frameStates = make(map[int64]*FrameState, len(dbFrames))
+	tokenIndex = make(map[string]int64, len(dbFrames))
 	for i := range dbFrames {
-		frame := &dbFrames[i]
-
-		// Initialize in-memory state
-		framesMu.Lock()
-		frameStates[frame.FrameIPAddr] = &FrameState{
+		f := &dbFrames[i]
+		frameStates[f.FrameID] = &FrameState{
 			Items:   make([]interface{}, 0),
 			CurrIdx: -1,
 		}
-		framesMu.Unlock()
+		if f.TokenHash != nil {
+			tokenIndex[*f.TokenHash] = f.FrameID
+		}
+	}
+	framesMu.Unlock()
+
+	for i := range dbFrames {
+		frame := &dbFrames[i]
 
 		// Load items for this frame
 		if err := ReloadItemsForFrame(frame); err != nil {
 			frLogger().Warn("failed to load items for frame",
 				"frame_id", frame.FrameID,
-				"ip", frame.FrameIPAddr,
 				"error", err,
 			)
 		}
@@ -84,7 +96,7 @@ func LoadAllFrames() error {
 		if frame.DailyPauseRange != nil && *frame.DailyPauseRange != "" {
 			if isInPauseWindow(*frame.DailyPauseRange) {
 				framesMu.Lock()
-				if state, ok := frameStates[frame.FrameIPAddr]; ok {
+				if state, ok := frameStates[frame.FrameID]; ok {
 					state.AutoPause.Paused = true
 				}
 				framesMu.Unlock()
@@ -103,6 +115,13 @@ func GetAllFrames() ([]map[string]interface{}, error) {
 		return nil, fmt.Errorf("getting frames: %w", err)
 	}
 
+	sseMu.Lock()
+	online := make(map[int64]bool, len(sseClients))
+	for id := range sseClients {
+		online[id] = true
+	}
+	sseMu.Unlock()
+
 	framesMu.RLock()
 	defer framesMu.RUnlock()
 
@@ -110,7 +129,9 @@ func GetAllFrames() ([]map[string]interface{}, error) {
 	for _, frame := range dbFrames {
 		item := map[string]interface{}{
 			"frame_id":          frame.FrameID,
-			"frame_ip_addr":     frame.FrameIPAddr,
+			"paired":            frame.TokenHash != nil,
+			"paired_at":         frame.PairedAt,
+			"online":            online[frame.FrameID],
 			"frame_name":        frame.FrameName,
 			"collection_id":     frame.CollectionID,
 			"search_str":        frame.SearchStr,
@@ -119,7 +140,10 @@ func GetAllFrames() ([]map[string]interface{}, error) {
 			"reset_schedule":    frame.ResetSchedule,
 		}
 
-		if state, ok := frameStates[frame.FrameIPAddr]; ok {
+		if state, ok := frameStates[frame.FrameID]; ok {
+			if !state.LastSeen.IsZero() {
+				item["lastSeen"] = state.LastSeen.Format(time.RFC3339)
+			}
 			item["numItems"] = len(state.Items)
 			item["currIdx"] = state.CurrIdx
 			item["autoPause"] = state.AutoPause
@@ -132,8 +156,10 @@ func GetAllFrames() ([]map[string]interface{}, error) {
 	return results, nil
 }
 
-// CreateFrame inserts a frame into the DB, initializes in-memory state, and schedules jobs.
-func CreateFrame(frame *Frame) (int64, error) {
+// createFrame inserts a frame into the DB, initializes in-memory state, and
+// schedules jobs. The new frame has no token (it is not paired yet); frames are
+// created only by approving a pairing request.
+func createFrame(frame *Frame) (int64, error) {
 	id, err := Create(frame)
 	if err != nil {
 		return 0, err
@@ -142,7 +168,7 @@ func CreateFrame(frame *Frame) (int64, error) {
 
 	// Initialize in-memory state
 	framesMu.Lock()
-	frameStates[frame.FrameIPAddr] = &FrameState{
+	frameStates[id] = &FrameState{
 		Items:   make([]interface{}, 0),
 		CurrIdx: -1,
 	}
@@ -164,7 +190,6 @@ func CreateFrame(frame *Frame) (int64, error) {
 
 // UpdateFrame updates the DB record, refreshes in-memory state, and reschedules jobs.
 func UpdateFrame(frameID int64, frame *Frame) error {
-	// Get old frame to know the old IP
 	oldFrame, err := GetByID(frameID)
 	if err != nil {
 		return err
@@ -177,14 +202,17 @@ func UpdateFrame(frameID int64, frame *Frame) error {
 		return err
 	}
 
-	// Remove old state if IP changed
+	// Reset the playlist but keep the pause state and last-seen time: editing
+	// a frame must not un-pause it or forget that it is online.
 	framesMu.Lock()
-	if oldFrame.FrameIPAddr != frame.FrameIPAddr {
-		delete(frameStates, oldFrame.FrameIPAddr)
-	}
-	frameStates[frame.FrameIPAddr] = &FrameState{
-		Items:   make([]interface{}, 0),
-		CurrIdx: -1,
+	if state, ok := frameStates[frameID]; ok {
+		state.Items = make([]interface{}, 0)
+		state.CurrIdx = -1
+	} else {
+		frameStates[frameID] = &FrameState{
+			Items:   make([]interface{}, 0),
+			CurrIdx: -1,
+		}
 	}
 	framesMu.Unlock()
 
@@ -219,11 +247,19 @@ func DeleteFrame(frameID int64) error {
 		return err
 	}
 
+	// Tell the frame's browser (if connected) it is no longer paired, then
+	// forget the frame.
+	notifySSE(frameID, "unpaired")
+
 	framesMu.Lock()
-	delete(frameStates, frame.FrameIPAddr)
+	delete(frameStates, frameID)
+	if frame.TokenHash != nil {
+		delete(tokenIndex, *frame.TokenHash)
+	}
 	framesMu.Unlock()
 
 	removeJobsForFrame(frameID)
+	publishAdmin(adminEventFrames)
 
 	return nil
 }
@@ -240,17 +276,18 @@ func PauseFrame(frameID int64, resumeAtSchedule *bool) error {
 	}
 
 	framesMu.Lock()
-	state, ok := frameStates[frame.FrameIPAddr]
+	state, ok := frameStates[frameID]
 	if !ok {
 		framesMu.Unlock()
-		return fmt.Errorf("frame state not found for IP %s", frame.FrameIPAddr)
+		return fmt.Errorf("frame state not found for frame %d", frameID)
 	}
 	state.ManualPause.Paused = true
 	state.ManualPause.ResumeAtSchedule = resumeAtSchedule
 	framesMu.Unlock()
 
-	notifySSE(frame.FrameIPAddr, "pause")
-	frLogger().Info("frame paused manually", "frame_id", frameID, "ip", frame.FrameIPAddr, "resume_at_schedule", resumeAtSchedule)
+	notifySSE(frameID, "pause")
+	publishAdmin(adminEventFrames)
+	frLogger().Info("frame paused manually", "frame_id", frameID, "resume_at_schedule", resumeAtSchedule)
 	return nil
 }
 
@@ -265,28 +302,30 @@ func ResumeFrame(frameID int64) error {
 	}
 
 	framesMu.Lock()
-	state, ok := frameStates[frame.FrameIPAddr]
+	state, ok := frameStates[frameID]
 	if !ok {
 		framesMu.Unlock()
-		return fmt.Errorf("frame state not found for IP %s", frame.FrameIPAddr)
+		return fmt.Errorf("frame state not found for frame %d", frameID)
 	}
 	state.ManualPause.Paused = false
 	state.ManualPause.ResumeAtSchedule = nil
 	framesMu.Unlock()
 
-	notifySSE(frame.FrameIPAddr, "resume")
-	frLogger().Info("frame resumed", "frame_id", frameID, "ip", frame.FrameIPAddr)
+	notifySSE(frameID, "resume")
+	publishAdmin(adminEventFrames)
+	frLogger().Info("frame resumed", "frame_id", frameID)
 	return nil
 }
 
-// GetNextItem returns the next item for the frame at the given IP, advancing the index.
-func GetNextItem(ip string) (interface{}, error) {
+// GetNextItem returns the next item for the frame, advancing the index.
+func GetNextItem(frameID int64) (interface{}, error) {
 	framesMu.Lock()
-	state, ok := frameStates[ip]
+	state, ok := frameStates[frameID]
 	if !ok {
 		framesMu.Unlock()
-		return nil, fmt.Errorf("no frame registered for IP %s", ip)
+		return nil, fmt.Errorf("frame %d not found", frameID)
 	}
+	state.LastSeen = time.Now()
 
 	// Check if paused (either auto or manual)
 	if state.AutoPause.Paused || state.ManualPause.Paused {
@@ -307,14 +346,15 @@ func GetNextItem(ip string) (interface{}, error) {
 	return item, nil
 }
 
-// GetPrevItem returns the previous item for the frame at the given IP, decrementing the index.
-func GetPrevItem(ip string) (interface{}, error) {
+// GetPrevItem returns the previous item for the frame, decrementing the index.
+func GetPrevItem(frameID int64) (interface{}, error) {
 	framesMu.Lock()
-	state, ok := frameStates[ip]
+	state, ok := frameStates[frameID]
 	if !ok {
 		framesMu.Unlock()
-		return nil, fmt.Errorf("no frame registered for IP %s", ip)
+		return nil, fmt.Errorf("frame %d not found", frameID)
 	}
+	state.LastSeen = time.Now()
 
 	// Check if paused
 	if state.AutoPause.Paused || state.ManualPause.Paused {
@@ -349,10 +389,10 @@ func SetAutoPause(frameID int64, paused bool) error {
 	}
 
 	framesMu.Lock()
-	state, ok := frameStates[frame.FrameIPAddr]
+	state, ok := frameStates[frameID]
 	if !ok {
 		framesMu.Unlock()
-		return fmt.Errorf("frame state not found for IP %s", frame.FrameIPAddr)
+		return fmt.Errorf("frame state not found for frame %d", frameID)
 	}
 	state.AutoPause.Paused = paused
 	if !paused {
@@ -368,11 +408,12 @@ func SetAutoPause(frameID int64, paused bool) error {
 	framesMu.Unlock()
 
 	if paused {
-		notifySSE(frame.FrameIPAddr, "pause")
+		notifySSE(frameID, "pause")
 	} else if !stillPaused {
 		// Only send resume if the frame is truly unpaused (not still manually paused)
-		notifySSE(frame.FrameIPAddr, "resume")
+		notifySSE(frameID, "resume")
 	}
+	publishAdmin(adminEventFrames)
 
 	return nil
 }
@@ -407,7 +448,7 @@ func ReloadItemsForFrame(frame *Frame) error {
 	}
 
 	framesMu.Lock()
-	if state, ok := frameStates[frame.FrameIPAddr]; ok {
+	if state, ok := frameStates[frame.FrameID]; ok {
 		state.Items = items
 		state.CurrIdx = -1
 	}
@@ -415,63 +456,76 @@ func ReloadItemsForFrame(frame *Frame) error {
 
 	frLogger().Info("items loaded for frame",
 		"frame_id", frame.FrameID,
-		"ip", frame.FrameIPAddr,
 		"count", len(items),
 	)
 
-	notifySSE(frame.FrameIPAddr, "reload")
+	notifySSE(frame.FrameID, "reload")
 	return nil
 }
 
-// RegisterSSEClient creates and returns an SSE channel for the given IP.
-func RegisterSSEClient(ip string) chan string {
+// RegisterSSEClient creates and returns an SSE channel for the frame, replacing
+// any previous one (a frame has one browser). Pass the returned channel to
+// UnregisterSSEClient.
+func RegisterSSEClient(frameID int64) chan string {
 	sseMu.Lock()
-	defer sseMu.Unlock()
-
 	ch := make(chan string, 10)
-	sseClients[ip] = ch
-	frLogger().Info("SSE client connected", "ip", ip)
+	if old, ok := sseClients[frameID]; ok {
+		// Wake the superseded handler so it returns instead of lingering.
+		close(old)
+	}
+	sseClients[frameID] = ch
+	sseMu.Unlock()
+
+	framesMu.Lock()
+	if state, ok := frameStates[frameID]; ok {
+		state.LastSeen = time.Now()
+	}
+	framesMu.Unlock()
+
+	publishAdmin(adminEventFrames)
+	frLogger().Info("SSE client connected", "frame_id", frameID)
 	return ch
 }
 
-// UnregisterSSEClient removes the SSE channel for the given IP.
-func UnregisterSSEClient(ip string) {
+// UnregisterSSEClient removes the frame's SSE channel, but only if ch is still
+// the registered one: a browser that reconnects before the server notices the
+// old connection is gone must not have its new channel closed by the old
+// handler's cleanup.
+func UnregisterSSEClient(frameID int64, ch chan string) {
 	sseMu.Lock()
-	defer sseMu.Unlock()
-
-	if ch, ok := sseClients[ip]; ok {
+	removed := false
+	if cur, ok := sseClients[frameID]; ok && cur == ch {
 		close(ch)
-		delete(sseClients, ip)
+		delete(sseClients, frameID)
+		removed = true
 	}
-	frLogger().Info("SSE client disconnected", "ip", ip)
+	sseMu.Unlock()
+
+	if removed {
+		framesMu.Lock()
+		if state, ok := frameStates[frameID]; ok {
+			state.LastSeen = time.Now()
+		}
+		framesMu.Unlock()
+		publishAdmin(adminEventFrames)
+	}
+	frLogger().Info("SSE client disconnected", "frame_id", frameID)
 }
 
-// AllFrameIPs returns the set of all registered frame IPs (for auth bypass).
-func AllFrameIPs() map[string]struct{} {
-	framesMu.RLock()
-	defer framesMu.RUnlock()
-
-	ips := make(map[string]struct{}, len(frameStates))
-	for ip := range frameStates {
-		ips[ip] = struct{}{}
-	}
-	return ips
-}
-
-// notifySSE sends an event to the SSE channel for the given IP, if connected.
-func notifySSE(ip, eventType string) {
+// notifySSE sends an event to the frame's SSE channel, if connected.
+func notifySSE(frameID int64, eventType string) {
 	sseMu.Lock()
 	defer sseMu.Unlock()
 
-	if ch, ok := sseClients[ip]; ok {
+	if ch, ok := sseClients[frameID]; ok {
 		select {
 		case ch <- eventType:
-			frLogger().Info("sent SSE event to frame", "ip", ip, "event", eventType)
+			frLogger().Info("sent SSE event to frame", "frame_id", frameID, "event", eventType)
 		default:
 			// Channel full, skip notification
 		}
 	} else {
-		frLogger().Warn("no SSE client found for frame", "ip", ip, "event", eventType)
+		frLogger().Debug("no SSE client for frame", "frame_id", frameID, "event", eventType)
 	}
 }
 

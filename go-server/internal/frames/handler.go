@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -27,108 +28,135 @@ func ShutdownSSE() {
 	sseShutdownOnce.Do(func() { close(sseShutdown) })
 }
 
-// RegisterPublicRoutes registers public (unauthenticated) frame routes.
+// RegisterPublicRoutes registers the frame routes that need no user login.
+// The slideshow routes require a paired frame's token cookie; the pairing
+// routes are open to any browser (they are what an unpaired frame uses).
 func RegisterPublicRoutes(rg *gin.RouterGroup) {
 	frame := rg.Group("/frame")
 	{
-		frame.GET("/getNext", getNext)
-		frame.GET("/getPrev", getPrev)
-		frame.GET("/events", events)
+		paired := frame.Group("", requireFrame())
+		paired.GET("/getNext", getNext)
+		paired.GET("/getPrev", getPrev)
+		paired.GET("/events", events)
+
+		frame.POST("/pair/request", pairRequestHandler)
+		frame.GET("/pair/events", pairEvents)
+		frame.POST("/pair/claim", pairClaim)
 	}
 }
 
 // RegisterAdminRoutes registers admin-only frame management routes.
 func RegisterAdminRoutes(rg *gin.RouterGroup) {
-	rg.POST("/createNewFrame", createNewFrame)
 	rg.POST("/loadAllFrames", loadAllFrames)
 	rg.GET("/getAllFrames", getAllFrames)
 	rg.PUT("/updateFrame/:frame_id", updateFrame)
 	rg.DELETE("/deleteFrame/:frame_id", deleteFrame)
 	rg.POST("/pauseFrame/:frame_id", pauseFrame)
 	rg.POST("/resumeFrame/:frame_id", resumeFrame)
+	rg.POST("/unpairFrame/:frame_id", unpairFrame)
+
+	rg.GET("/getFrameRequests", getFrameRequests)
+	rg.POST("/approveFrameRequest/:request_id", approveFrameRequest)
+	rg.POST("/rejectFrameRequest/:request_id", rejectFrameRequest)
+	rg.GET("/frameEvents", adminEvents)
+}
+
+// apiError writes the standard JSON error body.
+func apiError(c *gin.Context, status int, code, message string) {
+	c.JSON(status, gin.H{"error": gin.H{"message": message, "code": code}})
+}
+
+// requireFrame authenticates the request as a paired frame (token cookie) and
+// stores its id as "frameId". An unknown token (revoked, deleted frame, wrong
+// server) is answered 401 and its cookie cleared, which tells the frame page to
+// start pairing. A valid token's cookie is re-issued so its lifetime slides
+// forward.
+func requireFrame() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		token, _ := c.Cookie(tokenCookieName)
+		frameID, ok := frameIDForToken(token)
+		if !ok {
+			setTokenCookie(c, "")
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": gin.H{
+				"message": "Frame is not paired",
+				"code":    "FRAME_UNPAIRED",
+			}})
+			return
+		}
+		setTokenCookie(c, token)
+		c.Set("frameId", frameID)
+		c.Next()
+	}
+}
+
+// startSSE writes the standard event-stream headers.
+func startSSE(c *gin.Context) {
+	c.Header("Content-Type", "text/event-stream")
+	c.Header("Cache-Control", "no-cache")
+	c.Header("Connection", "keep-alive")
+	c.Header("X-Accel-Buffering", "no")
+	c.Writer.Flush()
+}
+
+// sseKeepAlive is how often a comment line is written to an idle stream so a
+// vanished client (unplugged TV, dropped Wi-Fi) is noticed by the failed write
+// instead of looking connected forever.
+const sseKeepAlive = 30 * time.Second
+
+// clientIP returns the caller's address without an IPv6-mapped prefix.
+func clientIP(c *gin.Context) string {
+	return strings.TrimPrefix(c.ClientIP(), "::ffff:")
+}
+
+// frameItemResponse writes the result of GetNextItem / GetPrevItem.
+func frameItemResponse(c *gin.Context, item interface{}, err error) {
+	if err != nil {
+		if errors.Is(err, ErrFramePaused) {
+			apiError(c, http.StatusLocked, "FRAME_PAUSED", "Frame is paused")
+			return
+		}
+		apiError(c, http.StatusNotFound, "FRAME_NOT_FOUND", err.Error())
+		return
+	}
+	if item == nil {
+		c.JSON(http.StatusOK, nil)
+		return
+	}
+	c.JSON(http.StatusOK, item)
 }
 
 // getNext returns the next item for the requesting frame.
 // GET /frame/getNext
 func getNext(c *gin.Context) {
-	ip := extractClientIP(c)
-
-	item, err := GetNextItem(ip)
-	if err != nil {
-		if errors.Is(err, ErrFramePaused) {
-			c.JSON(http.StatusLocked, gin.H{"error": gin.H{
-				"message": "Frame is paused",
-				"code":    "FRAME_PAUSED",
-			}})
-			return
-		}
-		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{
-			"message": err.Error(),
-			"code":    "FRAME_NOT_FOUND",
-		}})
-		return
-	}
-
-	if item == nil {
-		c.JSON(http.StatusOK, nil)
-		return
-	}
-
-	c.JSON(http.StatusOK, item)
+	item, err := GetNextItem(c.GetInt64("frameId"))
+	frameItemResponse(c, item, err)
 }
 
 // getPrev returns the previous item for the requesting frame.
 // GET /frame/getPrev
 func getPrev(c *gin.Context) {
-	ip := extractClientIP(c)
-
-	item, err := GetPrevItem(ip)
-	if err != nil {
-		if errors.Is(err, ErrFramePaused) {
-			c.JSON(http.StatusLocked, gin.H{"error": gin.H{
-				"message": "Frame is paused",
-				"code":    "FRAME_PAUSED",
-			}})
-			return
-		}
-		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{
-			"message": err.Error(),
-			"code":    "FRAME_NOT_FOUND",
-		}})
-		return
-	}
-
-	if item == nil {
-		c.JSON(http.StatusOK, nil)
-		return
-	}
-
-	c.JSON(http.StatusOK, item)
+	item, err := GetPrevItem(c.GetInt64("frameId"))
+	frameItemResponse(c, item, err)
 }
 
 // events is the SSE endpoint for frame push notifications.
 // GET /frame/events
 func events(c *gin.Context) {
-	ip := extractClientIP(c)
+	frameID := c.GetInt64("frameId")
 
-	// Set SSE headers
-	c.Header("Content-Type", "text/event-stream")
-	c.Header("Cache-Control", "no-cache")
-	c.Header("Connection", "keep-alive")
-	c.Header("X-Accel-Buffering", "no")
+	startSSE(c)
 
 	// Register SSE client
-	ch := RegisterSSEClient(ip)
-	defer UnregisterSSEClient(ip)
-
-	// Flush headers
-	c.Writer.Flush()
+	ch := RegisterSSEClient(frameID)
+	defer UnregisterSSEClient(frameID, ch)
 
 	// Send initial connected event
 	io.WriteString(c.Writer, "data: {\"type\":\"connected\"}\n\n")
 	c.Writer.Flush()
 
 	clientGone := c.Request.Context().Done()
+	keepAlive := time.NewTicker(sseKeepAlive)
+	defer keepAlive.Stop()
 
 	for {
 		select {
@@ -138,6 +166,11 @@ func events(c *gin.Context) {
 			return
 		case <-clientGone:
 			return
+		case <-keepAlive.C:
+			if _, err := io.WriteString(c.Writer, ": ping\n\n"); err != nil {
+				return
+			}
+			c.Writer.Flush()
 		case event, ok := <-ch:
 			if !ok {
 				return
@@ -152,28 +185,215 @@ func events(c *gin.Context) {
 	}
 }
 
-// createNewFrame creates a new frame.
-// POST /createNewFrame
-func createNewFrame(c *gin.Context) {
-	var frame Frame
-	if err := c.ShouldBindJSON(&frame); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{
-			"message": "invalid request body: " + err.Error(),
-			"code":    "INVALID_BODY",
-		}})
+// pairCookieName holds the id of the browser's pending pairing request, so a
+// reload keeps the same code. Scoped to the pairing routes.
+const pairCookieName = "framePairId"
+
+func setPairCookie(c *gin.Context, id string) {
+	maxAge := 7 * 24 * 3600
+	if id == "" {
+		maxAge = -1
+	}
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     pairCookieName,
+		Value:    id,
+		MaxAge:   maxAge,
+		Path:     "/frame/pair",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// pairRequestHandler starts (or resumes) a pairing request for this browser.
+// POST /frame/pair/request
+// Responds {status: "paired"} if the browser already holds a valid token, else
+// {status: "pending"|"approved", code}.
+func pairRequestHandler(c *gin.Context) {
+	if _, ok := FrameFromRequest(c); ok {
+		c.JSON(http.StatusOK, gin.H{"status": "paired"})
 		return
 	}
 
-	id, err := CreateFrame(&frame)
+	existing, _ := c.Cookie(pairCookieName)
+	req, approved, _, err := CreateRequest(clientIP(c), c.Request.UserAgent(), existing)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{
-			"message": err.Error(),
-			"code":    "CREATE_FAILED",
-		}})
+		switch {
+		case errors.Is(err, ErrTooManyRequests), errors.Is(err, ErrIPPending):
+			apiError(c, http.StatusTooManyRequests, "PAIR_BUSY", err.Error())
+		default:
+			apiError(c, http.StatusInternalServerError, "PAIR_FAILED", err.Error())
+		}
 		return
 	}
 
-	c.JSON(http.StatusCreated, gin.H{"frame_id": id})
+	setPairCookie(c, req.ID)
+	status := "pending"
+	if approved {
+		status = "approved"
+	}
+	c.JSON(http.StatusOK, gin.H{"status": status, "code": req.Code})
+}
+
+// pairEvents streams the outcome of this browser's pairing request: an
+// "approved" or "rejected" event. While it is open the request does not expire.
+// GET /frame/pair/events
+func pairEvents(c *gin.Context) {
+	id, _ := c.Cookie(pairCookieName)
+	ch, state, detach, err := AttachStream(id)
+	if err != nil {
+		apiError(c, http.StatusNotFound, "PAIR_REQUEST_NOT_FOUND", err.Error())
+		return
+	}
+	defer detach()
+
+	startSSE(c)
+	io.WriteString(c.Writer, "data: {\"type\":\"connected\"}\n\n")
+	if state != "" {
+		io.WriteString(c.Writer, fmt.Sprintf("data: {\"type\":\"%s\"}\n\n", state))
+	}
+	c.Writer.Flush()
+
+	clientGone := c.Request.Context().Done()
+	keepAlive := time.NewTicker(sseKeepAlive)
+	defer keepAlive.Stop()
+
+	for {
+		select {
+		case <-sseShutdown:
+			return
+		case <-clientGone:
+			return
+		case <-keepAlive.C:
+			if _, err := io.WriteString(c.Writer, ": ping\n\n"); err != nil {
+				return
+			}
+			c.Writer.Flush()
+		case event := <-ch:
+			if _, err := io.WriteString(c.Writer, fmt.Sprintf("data: {\"type\":\"%s\"}\n\n", event)); err != nil {
+				return
+			}
+			c.Writer.Flush()
+			if event == "rejected" {
+				return
+			}
+		}
+	}
+}
+
+// pairClaim exchanges an approved request for the frame's token cookie.
+// POST /frame/pair/claim
+func pairClaim(c *gin.Context) {
+	id, _ := c.Cookie(pairCookieName)
+	token, frameID, err := ClaimRequest(id)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrRequestNotFound):
+			apiError(c, http.StatusNotFound, "PAIR_REQUEST_NOT_FOUND", err.Error())
+		case errors.Is(err, ErrNotApproved):
+			apiError(c, http.StatusConflict, "PAIR_NOT_APPROVED", err.Error())
+		default:
+			apiError(c, http.StatusInternalServerError, "PAIR_FAILED", err.Error())
+		}
+		return
+	}
+	setTokenCookie(c, token)
+	setPairCookie(c, "")
+	c.JSON(http.StatusOK, gin.H{"frame_id": frameID})
+}
+
+// getFrameRequests lists pairing requests waiting for a decision.
+// GET /getFrameRequests
+func getFrameRequests(c *gin.Context) {
+	c.JSON(http.StatusOK, ListRequests())
+}
+
+// approveFrameRequest approves a pairing request, creating a new frame from the
+// body or, when attach_frame_id is given, updating that frame from it.
+// POST /approveFrameRequest/:request_id
+func approveFrameRequest(c *gin.Context) {
+	var body struct {
+		Frame
+		AttachFrameID *int64 `json:"attach_frame_id"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		apiError(c, http.StatusBadRequest, "INVALID_BODY", "invalid request body: "+err.Error())
+		return
+	}
+	if strings.TrimSpace(body.FrameName) == "" || strings.TrimSpace(body.SearchStr) == "" {
+		apiError(c, http.StatusBadRequest, "INVALID_BODY", "frame_name and search_str are required")
+		return
+	}
+
+	frameID, err := ApproveRequest(c.Param("request_id"), body.AttachFrameID, &body.Frame)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrRequestNotFound):
+			apiError(c, http.StatusNotFound, "PAIR_REQUEST_NOT_FOUND", err.Error())
+		case errors.Is(err, ErrFrameNotFound):
+			apiError(c, http.StatusNotFound, "FRAME_NOT_FOUND", err.Error())
+		default:
+			apiError(c, http.StatusInternalServerError, "APPROVE_FAILED", err.Error())
+		}
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"frame_id": frameID})
+}
+
+// rejectFrameRequest rejects a pairing request.
+// POST /rejectFrameRequest/:request_id
+func rejectFrameRequest(c *gin.Context) {
+	if err := RejectRequest(c.Param("request_id")); err != nil {
+		apiError(c, http.StatusNotFound, "PAIR_REQUEST_NOT_FOUND", err.Error())
+		return
+	}
+	c.Status(http.StatusOK)
+}
+
+// unpairFrame revokes a frame's token, keeping its configuration.
+// POST /unpairFrame/:frame_id
+func unpairFrame(c *gin.Context) {
+	frameID, err := strconv.ParseInt(c.Param("frame_id"), 10, 64)
+	if err != nil {
+		apiError(c, http.StatusBadRequest, "INVALID_PARAM", "invalid frame_id")
+		return
+	}
+	if err := UnpairFrame(frameID); err != nil {
+		apiError(c, http.StatusInternalServerError, "UNPAIR_FAILED", err.Error())
+		return
+	}
+	c.Status(http.StatusOK)
+}
+
+// adminEvents streams change signals ({"type":"requests"|"frames"}) for the
+// admin Frames page, which refetches on each one.
+// GET /frameEvents
+func adminEvents(c *gin.Context) {
+	ch, unsubscribe := subscribeAdmin()
+	defer unsubscribe()
+
+	startSSE(c)
+	clientGone := c.Request.Context().Done()
+	keepAlive := time.NewTicker(sseKeepAlive)
+	defer keepAlive.Stop()
+
+	for {
+		select {
+		case <-sseShutdown:
+			return
+		case <-clientGone:
+			return
+		case <-keepAlive.C:
+			if _, err := io.WriteString(c.Writer, ": ping\n\n"); err != nil {
+				return
+			}
+			c.Writer.Flush()
+		case kind := <-ch:
+			if _, err := io.WriteString(c.Writer, fmt.Sprintf("data: {\"type\":\"%s\"}\n\n", kind)); err != nil {
+				return
+			}
+			c.Writer.Flush()
+		}
+	}
 }
 
 // loadAllFrames reloads all frames from DB and reinitializes state.
@@ -313,17 +533,4 @@ func resumeFrame(c *gin.Context) {
 	}
 
 	c.Status(http.StatusOK)
-}
-
-// extractClientIP gets the client IP from the request, stripping port if present.
-func extractClientIP(c *gin.Context) string {
-	ip := c.ClientIP()
-	// Strip port if present (e.g. from X-Forwarded-For with port)
-	if idx := strings.LastIndex(ip, ":"); idx > 0 {
-		// Only strip if it looks like ip:port (not IPv6)
-		if !strings.Contains(ip, "[") {
-			ip = ip[:idx]
-		}
-	}
-	return ip
 }

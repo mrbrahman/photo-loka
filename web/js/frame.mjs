@@ -7,7 +7,7 @@ import './components/pl-slide.js';
 import './components/pl-slide-media.js';
 import './components/pl-item-info.js';
 
-import { getNextFrameItem } from './api/frame-api.mjs';
+import { getNextFrameItem, requestPairing, claimPairing } from './api/frame-api.mjs';
 
 const IMAGE_DISPLAY_DURATION = 7000;
 
@@ -19,6 +19,14 @@ let itemTimer = null;
 let errorDiv = null;
 let eventSource = null;
 let wakeLock = null;
+
+// 'starting' | 'pairing' | 'running'. The slideshow loop and the visibility
+// handler only act while 'running'.
+let mode = 'starting';
+let pairingEl = null;
+let pairEvents = null;
+let retryTimer = null;
+let claiming = false;
 
 async function requestWakeLock() {
   try {
@@ -55,7 +63,133 @@ function clearError() {
   }
 }
 
+// --- Pairing ---
+
+function showPairing(code, note) {
+  if (!pairingEl) {
+    pairingEl = document.createElement('div');
+    pairingEl.style.cssText = 'position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.5rem; background: black; color: white; font-family: sans-serif; text-align: center; z-index: 10000;';
+    document.body.appendChild(pairingEl);
+  }
+  pairingEl.replaceChildren();
+
+  const title = document.createElement('div');
+  title.style.cssText = 'font-size: 2rem; opacity: 0.8;';
+  title.textContent = 'Pair this frame';
+  pairingEl.appendChild(title);
+
+  if (code) {
+    const codeEl = document.createElement('div');
+    codeEl.style.cssText = 'font-size: 6rem; font-weight: bold; letter-spacing: 0.3em; font-family: monospace;';
+    codeEl.textContent = code;
+    pairingEl.appendChild(codeEl);
+  }
+
+  const noteEl = document.createElement('div');
+  noteEl.style.cssText = 'font-size: 1.25rem; opacity: 0.7; max-width: 80vw;';
+  noteEl.textContent = note;
+  pairingEl.appendChild(noteEl);
+}
+
+function hidePairing() {
+  pairingEl?.remove();
+  pairingEl = null;
+}
+
+function closePairEvents() {
+  pairEvents?.close();
+  pairEvents = null;
+}
+
+// Entry point, also the way back after the frame is unpaired. Asks the server
+// for pairing; a browser that already holds a valid token goes straight to the
+// slideshow.
+async function start() {
+  clearTimeout(retryTimer);
+  closePairEvents();
+  mode = 'pairing';
+
+  let res;
+  try {
+    res = await requestPairing();
+  } catch (err) {
+    showPairing(null, err.busy
+      ? 'Too many pairing requests right now. Retrying...'
+      : 'Cannot reach the server. Retrying...');
+    retryTimer = setTimeout(start, err.busy ? 30000 : 5000);
+    return;
+  }
+
+  if (res.status === 'paired') {
+    startSlideshow();
+    return;
+  }
+
+  showPairing(res.code, 'Approve this frame in Photo-Loka under Admin > Frames. The code above should match.');
+  listenForApproval();
+}
+
+// Waits for the admin's decision on this browser's request. The request stays
+// alive on the server as long as this stream is open.
+function listenForApproval() {
+  claiming = false;
+  pairEvents = new EventSource('/frame/pair/events');
+
+  pairEvents.onmessage = async (event) => {
+    const { type } = JSON.parse(event.data);
+    if (type === 'approved') {
+      if (claiming) return;
+      claiming = true;
+      closePairEvents();
+      if (await claimPairing()) {
+        startSlideshow();
+      } else {
+        retryTimer = setTimeout(start, 3000);
+      }
+    } else if (type === 'rejected') {
+      closePairEvents();
+      showPairing(null, 'The pairing request was rejected. Reload this page to try again.');
+    }
+  };
+
+  pairEvents.onerror = () => {
+    // CLOSED means the server refused the stream (request expired or server
+    // restarted): ask again. While CONNECTING the browser retries by itself.
+    if (pairEvents && pairEvents.readyState === EventSource.CLOSED) {
+      closePairEvents();
+      retryTimer = setTimeout(start, 3000);
+    }
+  };
+}
+
+function startSlideshow() {
+  hidePairing();
+  mode = 'running';
+  paused = false;
+  setupSSE();
+  requestWakeLock();
+  loop();
+}
+
+// The server no longer recognizes this frame (unpaired, deleted or token
+// rejected): tear down the slideshow and go back to pairing.
+function goUnpaired() {
+  if (mode !== 'running') return;
+  mode = 'pairing';
+  eventSource?.close();
+  eventSource = null;
+  if (itemTimer) {
+    clearTimeout(itemTimer);
+    itemTimer = null;
+  }
+  clearError();
+  paused = false;
+  document.querySelectorAll('pl-slide').forEach(slide => slide.remove());
+  start();
+}
+
 function setupSSE() {
+  eventSource?.close();
   eventSource = new EventSource('/frame/events');
   
   eventSource.onopen = () => {
@@ -91,6 +225,9 @@ function setupSSE() {
           loop();
         }
       }
+    } else if (data.type === 'unpaired') {
+      console.log('Unpaired by server');
+      goUnpaired();
     } else if (data.type === 'pause') {
       console.log('Pause signal received from server');
       if (!paused) {
@@ -112,13 +249,31 @@ function setupSSE() {
     } else if (eventSource.readyState === EventSource.CLOSED) {
       console.error('SSE connection closed, will retry...');
       eventSource.close();
-      setTimeout(setupSSE, 3000);
+      setTimeout(reconnectSSE, 3000);
     }
   };
 }
 
+// After the event stream closes: reconnect, unless the server no longer knows
+// this frame (a refused stream is also what a revoked token looks like).
+async function reconnectSSE() {
+  if (mode !== 'running') return;
+  try {
+    const res = await requestPairing();
+    if (res.status !== 'paired') {
+      goUnpaired();
+      return;
+    }
+  } catch (err) {
+    // Server unreachable (e.g. restarting): try again shortly.
+    setTimeout(reconnectSSE, 3000);
+    return;
+  }
+  setupSSE();
+}
+
 function loop(){
-  if (paused) return;
+  if (paused || mode !== 'running') return;
   
   clearError();
   
@@ -164,6 +319,10 @@ function loop(){
   })
   .catch(err => {
     console.error('Failed to fetch next item:', err);
+    if (err.unpaired) {
+      goUnpaired();
+      return;
+    }
     paused = true;
     showError(err.message || 'Something went wrong while fetching the next item.');
   });
@@ -171,6 +330,7 @@ function loop(){
 
 // Pause when page becomes hidden
 document.addEventListener('visibilitychange', () => {
+  if (mode !== 'running') return;
   // console.log(`${(new Date()).toTimeString()} Visibility changed: ${document.hidden ? 'hidden' : 'visible'}`);
   if (document.hidden) {
     paused = true;
@@ -197,7 +357,6 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-setupSSE();
 requestWakeLock();
-loop();
+start();
 

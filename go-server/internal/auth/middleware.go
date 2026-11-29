@@ -100,21 +100,13 @@ func AuthMiddleware() gin.HandlerFunc {
 	}
 }
 
-// MediaAuthMiddleware returns a Gin middleware that allows frame IPs to bypass
-// authentication for media routes. Non-frame requests fall through to standard
-// auth. allFrameIPs returns the current set of registered frame IPs (passed as
-// a func so auth does not import frames).
-func MediaAuthMiddleware(allFrameIPs func() map[string]struct{}) gin.HandlerFunc {
+// MediaAuthMiddleware returns a Gin middleware that lets a paired frame skip
+// user authentication for media routes. isFrame reports whether the request
+// carries a valid frame token (passed as a func so auth does not import
+// frames). Other requests fall through to standard auth.
+func MediaAuthMiddleware(isFrame func(c *gin.Context) bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// Extract client IP, stripping IPv6 prefix if present
-		ip := c.ClientIP()
-		if strings.HasPrefix(ip, "::ffff:") {
-			ip = ip[7:]
-		}
-
-		// If the IP is a registered frame, bypass auth
-		frameIPs := allFrameIPs()
-		if _, isFrame := frameIPs[ip]; isFrame {
+		if isFrame(c) {
 			c.Next()
 			return
 		}
