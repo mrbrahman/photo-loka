@@ -65,6 +65,16 @@ class PlAdminSettings extends HTMLElement {
             </div>
           </section>
 
+          <section>
+            <h3 class="section-title">Face Suggestions</h3>
+            <div class="field">
+              <sl-switch data-key="faceSuggestionsEnabled" help-text="After face recognition, for unrecognized faces, use ML service's cluster-based suggestions.">Use Face Suggestions</sl-switch>
+            </div>
+            <div class="field">
+              <sl-input data-key="faceSuggestionsMinSimilarity" type="number" min="0" max="1" step="0.01" label="Min Similarity" help-text="Minimum similarity (0 to 1) needed for a suggestion to be accepted." size="small"></sl-input>
+            </div>
+          </section>
+
         </div>
       </div>
     `;

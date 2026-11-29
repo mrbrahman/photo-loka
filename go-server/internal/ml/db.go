@@ -317,6 +317,16 @@ func undismissClusterDB(clusterID string) error {
 	return err
 }
 
+// isClusterDismissedDB reports whether a cluster_id is in face_dismissed_clusters.
+func isClusterDismissedDB(clusterID string) (bool, error) {
+	var n int
+	err := database.DB.QueryRow(
+		`SELECT COUNT(*) FROM face_dismissed_clusters WHERE cluster_id = ?`,
+		clusterID,
+	).Scan(&n)
+	return n > 0, err
+}
+
 // DeleteFaceData removes all face records for a uuid and returns the affected cluster_ids
 // for thumbnail cleanup.
 func deleteFaceData(uuid string) ([]string, error) {

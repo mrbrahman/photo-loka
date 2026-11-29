@@ -26,6 +26,13 @@ type RuntimeConfig struct {
 	GeonamesHourlyLimit             int    `json:"geonamesHourlyLimit"`
 	GeonamesDailyLimit              int    `json:"geonamesDailyLimit"`
 	VideoEncoder                    string `json:"videoEncoder"`
+
+	// FaceSuggestionsEnabled: after face recognition, name unrecognized faces
+	// using the ML service's cluster-based suggestions.
+	FaceSuggestionsEnabled bool `json:"faceSuggestionsEnabled"`
+	// FaceSuggestionsMinSimilarity (0..1): minimum similarity for a suggestion
+	// to be accepted.
+	FaceSuggestionsMinSimilarity float64 `json:"faceSuggestionsMinSimilarity"`
 }
 
 // Runtime is the process-wide runtime config singleton. It is set by
@@ -83,6 +90,16 @@ func LoadRuntimeConfig(db *sql.DB) (*RuntimeConfig, error) {
 			*dst = n
 		}
 	}
+	getFloat := func(key string, dst *float64) {
+		if s, ok := raw[key]; ok {
+			f, err := strconv.ParseFloat(s, 64)
+			if err != nil {
+				perr = fmt.Errorf("config key %q: invalid number %q: %w", key, s, err)
+				return
+			}
+			*dst = f
+		}
+	}
 	getStr := func(key string, dst *string) {
 		if s, ok := raw[key]; ok {
 			*dst = s // raw value stored as-is
@@ -95,6 +112,8 @@ func LoadRuntimeConfig(db *sql.DB) (*RuntimeConfig, error) {
 	getInt("geonamesHourlyLimit", &rc.GeonamesHourlyLimit)
 	getInt("geonamesDailyLimit", &rc.GeonamesDailyLimit)
 	getStr("videoEncoder", &rc.VideoEncoder)
+	getBool("faceSuggestionsEnabled", &rc.FaceSuggestionsEnabled)
+	getFloat("faceSuggestionsMinSimilarity", &rc.FaceSuggestionsMinSimilarity)
 
 	if perr != nil {
 		return nil, perr
@@ -164,6 +183,18 @@ func (rc *RuntimeConfig) SetVideoEncoder(v string) error {
 	return setField(rc, "videoEncoder", &rc.VideoEncoder, v)
 }
 
+func (rc *RuntimeConfig) SetFaceSuggestionsEnabled(v bool) error {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	return setField(rc, "faceSuggestionsEnabled", &rc.FaceSuggestionsEnabled, v)
+}
+
+func (rc *RuntimeConfig) SetFaceSuggestionsMinSimilarity(v float64) error {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	return setField(rc, "faceSuggestionsMinSimilarity", &rc.FaceSuggestionsMinSimilarity, v)
+}
+
 // Get retrieves the current in-memory value of a config field by its JSON key
 // name. Used by the admin handler to echo the stored value back after an update.
 func (rc *RuntimeConfig) Get(key string) (interface{}, error) {
@@ -183,6 +214,10 @@ func (rc *RuntimeConfig) Get(key string) (interface{}, error) {
 		return rc.GeonamesDailyLimit, nil
 	case "videoEncoder":
 		return rc.VideoEncoder, nil
+	case "faceSuggestionsEnabled":
+		return rc.FaceSuggestionsEnabled, nil
+	case "faceSuggestionsMinSimilarity":
+		return rc.FaceSuggestionsMinSimilarity, nil
 	default:
 		return nil, fmt.Errorf("unknown config key: %q", key)
 	}

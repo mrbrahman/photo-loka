@@ -128,6 +128,7 @@ func runMigrations() error {
 		{version: 16, filename: "migrations/016-ui-intake-upload-path.sql"},
 		{version: 17, filename: "migrations/017-drop-backup-status.sql"},
 		{version: 18, filename: "migrations/018-web-push.sql"},
+		{version: 19, filename: "migrations/019-face-suggestions-config.sql"},
 	}
 
 	for _, m := range migrations {

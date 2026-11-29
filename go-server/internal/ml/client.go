@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 )
 
@@ -108,9 +109,13 @@ func (c *apiClient) UpdatePersonName(oldName, newName string) error {
 	return err
 }
 
-// GetFaceSuggestions retrieves name suggestions for a face cluster.
-func (c *apiClient) GetFaceSuggestions(clusterID string) (map[string]interface{}, error) {
+// GetFaceSuggestions retrieves name suggestions for a face cluster. A
+// minSimilarity > 0 is passed as min_similarity; 0 uses the ML service default.
+func (c *apiClient) GetFaceSuggestions(clusterID string, minSimilarity float64) (map[string]interface{}, error) {
 	endpoint := "/faces/suggestions?cluster_id=" + url.QueryEscape(clusterID)
+	if minSimilarity > 0 {
+		endpoint += "&min_similarity=" + strconv.FormatFloat(minSimilarity, 'f', -1, 64)
+	}
 	return c.doJSONRequest(http.MethodGet, endpoint, nil)
 }
 

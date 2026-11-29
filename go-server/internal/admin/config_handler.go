@@ -113,6 +113,21 @@ func dispatchConfigUpdate(key string, value interface{}) error {
 			return err
 		}
 		return rc.SetVideoEncoder(s)
+	case "faceSuggestionsEnabled":
+		b, err := asBool(key, value)
+		if err != nil {
+			return err
+		}
+		return rc.SetFaceSuggestionsEnabled(b)
+	case "faceSuggestionsMinSimilarity":
+		f, err := asFloat(key, value)
+		if err != nil {
+			return err
+		}
+		if f < 0 || f > 1 {
+			return fmt.Errorf("config key %q must be between 0 and 1, got %v", key, f)
+		}
+		return rc.SetFaceSuggestionsMinSimilarity(f)
 	case "pipelineConfig":
 		// The value is a JSON object (stages array). Re-marshal it to text,
 		// parse+validate, and apply it LIVE to the running pipeline (which also
@@ -135,7 +150,7 @@ func dispatchConfigUpdate(key string, value interface{}) error {
 	}
 }
 
-// asBool/asInt/asString convert a JSON-decoded value to a concrete type,
+// asBool/asInt/asFloat/asString convert a JSON-decoded value to a concrete type,
 // returning a clear error on mismatch. JSON numbers decode to float64.
 func asBool(key string, v interface{}) (bool, error) {
 	b, ok := v.(bool)
@@ -151,6 +166,14 @@ func asInt(key string, v interface{}) (int, error) {
 		return 0, fmt.Errorf("config key %q expects a number, got %T", key, v)
 	}
 	return int(f), nil
+}
+
+func asFloat(key string, v interface{}) (float64, error) {
+	f, ok := v.(float64)
+	if !ok {
+		return 0, fmt.Errorf("config key %q expects a number, got %T", key, v)
+	}
+	return f, nil
 }
 
 func asString(key string, v interface{}) (string, error) {

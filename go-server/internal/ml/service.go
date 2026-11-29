@@ -110,8 +110,111 @@ func ProcessFaceRecognition(uuid string, mlBuf *media.MLBuffer) (map[string]inte
 		}
 	}
 
+	// Optionally name unrecognized faces from cluster-based suggestions. The
+	// returned result is deliberately left as the ML service produced it.
+	if config.Runtime.FaceSuggestionsEnabled {
+		applyFaceSuggestions(uuid, faces)
+	}
+
 	log().Info("face recognition complete", "uuid", uuid, "faces", len(faces), "unmatched", len(unmatched))
 	return result, nil
+}
+
+// faceSuggestion is a suggested name for one unnamed cluster.
+type faceSuggestion struct {
+	clusterID  string
+	name       string
+	similarity float64
+}
+
+// applyFaceSuggestions names the unnamed, non-dismissed clusters of an image's
+// faces using the ML service's centroid-based suggestions (min similarity from
+// config.Runtime). A suggestion is skipped (with a warning) when its name is
+// already on another face in the image, or when more than one cluster in the
+// image gets the same suggested name. All failures are logged, never returned:
+// suggestions are best-effort and must not fail recognition.
+func applyFaceSuggestions(uuid string, faces []map[string]interface{}) {
+	minSim := config.Runtime.FaceSuggestionsMinSimilarity
+
+	// Distinct unnamed clusters (in face order), and names already in the image.
+	var clusterIDs []string
+	seenCluster := map[string]bool{}
+	namedInImage := map[string]bool{}
+	for _, f := range faces {
+		if name, _ := f["person_name"].(string); name != "" {
+			namedInImage[name] = true
+			continue
+		}
+		cluster, _ := f["cluster"].(map[string]interface{})
+		cid, _ := cluster["cluster_id"].(string)
+		if cid == "" || seenCluster[cid] {
+			continue
+		}
+		seenCluster[cid] = true
+		clusterIDs = append(clusterIDs, cid)
+	}
+
+	// Ask for a suggestion per cluster.
+	var found []faceSuggestion
+	for _, cid := range clusterIDs {
+		dismissed, err := isClusterDismissedDB(cid)
+		if err != nil {
+			log().Warn("face suggestion: dismissed check failed", "uuid", uuid, "cluster_id", cid, "error", err)
+			continue
+		}
+		if dismissed {
+			log().Info("face suggestion: skipping dismissed cluster", "uuid", uuid, "cluster_id", cid)
+			continue
+		}
+
+		log().Info("face suggestion: requesting", "uuid", uuid, "cluster_id", cid, "min_similarity", minSim)
+		resp, err := client.GetFaceSuggestions(cid, minSim)
+		if err != nil {
+			log().Warn("face suggestion: request failed", "uuid", uuid, "cluster_id", cid, "error", err)
+			continue
+		}
+		// Suggestions come sorted by similarity, best first.
+		list, _ := resp["suggestions"].([]interface{})
+		if len(list) == 0 {
+			log().Info("face suggestion: none above threshold", "uuid", uuid, "cluster_id", cid)
+			continue
+		}
+		top, _ := list[0].(map[string]interface{})
+		name, _ := top["suggested_name"].(string)
+		score, _ := top["similarity_score"].(float64)
+		if name == "" {
+			continue
+		}
+		found = append(found, faceSuggestion{clusterID: cid, name: name, similarity: score})
+	}
+
+	// Count how many clusters in this image got each name.
+	nameCount := map[string]int{}
+	for _, s := range found {
+		nameCount[s.name]++
+	}
+
+	for _, s := range found {
+		if namedInImage[s.name] {
+			log().Warn("face suggestion: skipped, name already on another face in image",
+				"uuid", uuid, "cluster_id", s.clusterID, "name", s.name, "similarity", s.similarity)
+			continue
+		}
+		if nameCount[s.name] > 1 {
+			log().Warn("face suggestion: skipped, same name suggested for multiple clusters in image",
+				"uuid", uuid, "cluster_id", s.clusterID, "name", s.name, "similarity", s.similarity)
+			continue
+		}
+		rows, err := NameFaceCluster(s.clusterID, s.name)
+		if err != nil {
+			log().Warn("face suggestion: naming cluster failed",
+				"uuid", uuid, "cluster_id", s.clusterID, "name", s.name, "error", err)
+			continue
+		}
+		log().Info("face suggestion: applied",
+			"uuid", uuid, "cluster_id", s.clusterID, "name", s.name,
+			"similarity", s.similarity, "rows_affected", rows)
+	}
 }
 
 // scaleFaceBboxes multiplies every face bbox coordinate by scale, converting
@@ -217,7 +320,7 @@ func UpdatePersonName(oldName, newName string) (int64, error) {
 
 // GetFaceSuggestions retrieves name suggestions for a face cluster from the ML service.
 func GetFaceSuggestions(clusterID string) (map[string]interface{}, error) {
-	return client.GetFaceSuggestions(clusterID)
+	return client.GetFaceSuggestions(clusterID, 0)
 }
 
 // Available reports whether the ML client has been initialized (i.e. Init was
