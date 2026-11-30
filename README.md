@@ -119,6 +119,8 @@ When approving, you either create a new frame or attach the request to an existi
 
 The frame then starts by itself. A paired frame is identified by a secret token kept in the browser (an HttpOnly cookie), not by its IP address. In Admin > Frames you can see whether each frame is online, pause or resume it, edit it, or unpair it (the device goes back to showing a pairing code and its settings are kept). Deleting a frame also unpairs it.
 
+**Keeping the screen on:** the frame page asks the browser to keep the screen awake while it is showing photos. Browsers only allow this on a secure origin (HTTPS or `localhost`). Over plain `http://<server-ip>` the request is silently ignored, so a phone or tablet may turn its screen off after its normal timeout. Either serve the app over HTTPS, or raise or disable the device's own screen timeout.
+
 Frames paired before this change (identified by IP) keep their settings but show as "Not paired": open `/frame.html` on each device and attach its request to the existing frame.
 
 Traditional frames are static and manual. This is dynamic, automated, and server-controlled.

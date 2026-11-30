@@ -39,6 +39,11 @@ function scheduleLoop(ms) {
   itemTimer = setTimeout(loop, ms);
 }
 
+// Keeps the screen awake while photos are showing. The Wake Lock API exists
+// only in secure contexts (HTTPS or localhost): over plain http://<server-ip>
+// navigator.wakeLock is undefined, the request is silently skipped and the
+// device's own screen timeout applies. The browser also drops the lock whenever
+// the page is hidden, so it is requested again when the page becomes visible.
 async function requestWakeLock() {
   try {
     if ('wakeLock' in navigator) {
