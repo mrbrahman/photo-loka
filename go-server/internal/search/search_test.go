@@ -225,3 +225,55 @@ func sameSet(a, b []string) bool {
 	}
 	return true
 }
+
+// countMatches runs a search string through BuildFilter (with lookup) against
+// the test DB and returns the number of matching rows.
+func countMatches(t *testing.T, search string, lookup AILookup) int {
+	t.Helper()
+	filter, args, _, err := BuildFilter(search, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := database.DB.QueryRow("SELECT count(*) FROM metadata WHERE "+filter, args...).Scan(&n); err != nil {
+		t.Fatalf("%q: %v", search, err)
+	}
+	return n
+}
+
+func TestBuildFilter_ExecutesAgainstDB(t *testing.T) {
+	openTestDB(t)
+
+	// A term and a term from different FTS tables (album_name is porter,
+	// filename is unicode) must still match together.
+	if n := countMatches(t, `beach f0002`, nil); n != 1 {
+		t.Errorf("cross-table terms matched %d, want 1", n)
+	}
+	// Quotes in values are data, not SQL.
+	if n := countMatches(t, `it's`, nil); n != 0 {
+		t.Errorf("quote term matched %d, want 0", n)
+	}
+	if n := countMatches(t, `uuid:"u0001' OR '1'='1"`, nil); n != 0 {
+		t.Errorf("injection matched %d, want 0", n)
+	}
+
+	fake := &fakeLookup{hits: map[string][]string{
+		"zzz": {"u0001", "u0002", "u0003"}, "qqq": {"u0002", "u0003", "u0004"},
+	}}
+	if n := countMatches(t, `ai:zzz`, fake.lookup); n != 3 {
+		t.Errorf("ai:zzz matched %d, want 3", n)
+	}
+	if n := countMatches(t, `ai:zzz ai:qqq`, fake.lookup); n != 2 {
+		t.Errorf("AND of ai terms matched %d, want 2", n)
+	}
+	if n := countMatches(t, `ai:zzz ai:qqq l:or`, fake.lookup); n != 4 {
+		t.Errorf("OR of ai terms matched %d, want 4", n)
+	}
+	// Without ai+ a bare term never reaches the lookup; with it, AI hits add to FTS hits.
+	if n := countMatches(t, `zzz`, fake.lookup); n != 0 {
+		t.Errorf("bare zzz matched %d, want 0", n)
+	}
+	if n := countMatches(t, `zzz ai+`, fake.lookup); n != 3 {
+		t.Errorf("zzz ai+ matched %d, want 3", n)
+	}
+}

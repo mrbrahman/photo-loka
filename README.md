@@ -82,20 +82,27 @@ The photo collection is a common space, open to everyone in the household by def
         e.g. `album_name:trip camera:samsung type:video l:or`
         will translate as
         `{album_name}: "trip"* OR {camera}: "samsung"* OR {type}: "video"*`
-    5. Any un-prefixed condition will be applied to/restricted to all [search-enabled columns](go-server/internal/search/query_builder.go#L15)
+    5. Any un-prefixed condition will be applied to/restricted to all [search-enabled columns](go-server/internal/search/query_builder.go#L15).
+       Each un-prefixed term is matched on its own (so `beach f0002` can match an album name and a filename)
+       and the terms are combined with the "logical" setting
     6. For advanced needs (including querying non restricted columns - for e.g. `capture_time`), use the "raw"
        input using SQLite FTS syntax. This will be used as-is in the filter.
         e.g.
           - `raw:"metadata match '{album_name}: (states* AND trip*)'"`
           - `raw:"strftime('%W',capture_time)=strftime('%W',date()) and strftime('%Y',capture_time) != strftime('%Y',date())"` (all 'past' photos of current week)
     7. "raw" can be clubbed with other filters, if needed
-    8. AI-powered semantic search using image embeddings
-       e.g. `ai:"sunset on a beach"` to find visually similar photos
+    8. AI-powered semantic search using image embeddings (needs the ML service)
+       - `ai:"sunset on a beach"` is an AI-only term: it finds visually similar photos, with no text match.
+         It combines with other conditions like any other term, and can be repeated
+         (e.g. `ai:"playing at the beach" ai:"watching sunset" l:or`). Each `ai:` term is one ML call.
+       - `ai+` makes every un-prefixed term also match by AI, so `beach "watching sunset" ai+` means
+         each term matches by text OR by AI. Without `ai+`, un-prefixed terms never call the ML service.
+       - If the ML service is unavailable or fails, a search that uses `ai:` or `ai+` returns an error.
     9. `random:N` returns N random items from whatever the other conditions match
        e.g. `album:trip random:100`, or just `random:200` for 200 random items from the whole library.
        `random:` with no number (or an invalid one) means 5000. It does not change how the other
        conditions combine (`l:or`), and the picked items are shown in the usual order. Every search picks
-       a new set. It cannot be combined with `ai:`. A plain word "random" (no colon) is still a normal text search.
+       a new set. A plain word "random" (no colon) is still a normal text search.
 
 ## Flagship feature - Digital Photo Frames!
 

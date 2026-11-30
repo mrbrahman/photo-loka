@@ -1,17 +1,15 @@
 package search
 
 import (
+	"errors"
 	"net/http"
-	"regexp"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"photo-loka/internal/albums"
 	"photo-loka/internal/collections"
-	"photo-loka/internal/ml"
 )
 
 // RegisterRoutes registers search routes on the given router group.
@@ -76,9 +74,6 @@ type searchRequest struct {
 	SearchText   string `json:"searchText"`
 }
 
-// aiSearchRe matches the ai:"query" search prefix.
-var aiSearchRe = regexp.MustCompile(`(?i)^ai:"?(.+?)"?$`)
-
 // search runs a full-text search query.
 func search(c *gin.Context) {
 	var req searchRequest
@@ -96,67 +91,19 @@ func search(c *gin.Context) {
 		return
 	}
 
-	// Check for AI semantic search prefix
-	searchText := strings.TrimSpace(req.SearchText)
-	if matches := aiSearchRe.FindStringSubmatch(searchText); matches != nil {
-		aiQuery := matches[1]
-		handleAISearch(c, req.CollectionID, aiQuery)
-		return
-	}
-
 	results, err := RunSearch(req.CollectionID, req.SearchText, false, true, "", nil)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": gin.H{"message": err.Error(), "code": "INTERNAL_ERROR"},
-		})
-		return
-	}
-
-	c.JSON(http.StatusOK, results)
-}
-
-// handleAISearch performs semantic search via the ML service.
-func handleAISearch(c *gin.Context, collectionID *int64, query string) {
-	if !ml.Available() {
+	if errors.Is(err, ErrMLUnavailable) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{
-			"error": gin.H{"message": "ML service not configured", "code": "ML_UNAVAILABLE"},
+			"error": gin.H{"message": err.Error(), "code": "ML_UNAVAILABLE"},
 		})
 		return
 	}
-
-	result, err := ml.SearchByText(query)
-	if err != nil {
+	if errors.Is(err, ErrMLFailed) {
 		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": gin.H{"message": "AI search failed: " + err.Error(), "code": "ML_ERROR"},
+			"error": gin.H{"message": err.Error(), "code": "ML_ERROR"},
 		})
 		return
 	}
-
-	// Extract UUIDs from ML response
-	var uuids []string
-	if results, ok := result["results"].([]interface{}); ok {
-		for _, r := range results {
-			if m, ok := r.(map[string]interface{}); ok {
-				if id, ok := m["image_id"].(string); ok {
-					uuids = append(uuids, id)
-				}
-			}
-		}
-	}
-
-	if len(uuids) == 0 {
-		c.JSON(http.StatusOK, []interface{}{})
-		return
-	}
-
-	// Build a raw filter to search by the returned UUIDs
-	quoted := make([]string, len(uuids))
-	for i, u := range uuids {
-		quoted[i] = "'" + u + "'"
-	}
-	rawFilter := `raw:"uuid in (` + strings.Join(quoted, ",") + `)"`
-
-	results, err := RunSearch(collectionID, rawFilter, false, true, "", nil)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"error": gin.H{"message": err.Error(), "code": "INTERNAL_ERROR"},

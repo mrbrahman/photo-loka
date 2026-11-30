@@ -1,6 +1,9 @@
 package search
 
 import (
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -66,9 +69,49 @@ func isRestrictedCol(col string) bool {
 	return false
 }
 
-// BuildFilter converts a search string into a SQL WHERE clause fragment.
-// It parses key:value pairs, resolves aliases, and routes terms to the
-// appropriate FTS tables or direct SQL conditions.
+// ErrMLUnavailable is returned when a search needs the ML service (ai: or
+// ai+) but it is not configured. ErrMLFailed wraps a failed ML call.
+var (
+	ErrMLUnavailable = errors.New("ML service not configured")
+	ErrMLFailed      = errors.New("AI search failed")
+)
+
+// AILookup resolves a phrase to the uuids that the ML service finds similar
+// (CLIP text search). It is a seam so the query builder stays free of the ML
+// client and can be tested with a fake.
+type AILookup func(term string) ([]string, error)
+
+// sqlBuilder collects the named arguments bound while a filter is built, so
+// user-supplied values are never interpolated into the SQL text.
+type sqlBuilder struct {
+	args []interface{}
+}
+
+// bind registers v as a named argument and returns its "@name" placeholder.
+func (b *sqlBuilder) bind(v interface{}) string {
+	name := fmt.Sprintf("f%d", len(b.args))
+	b.args = append(b.args, sql.Named(name, v))
+	return "@" + name
+}
+
+// ftsPhrase quotes s as an FTS5 phrase, doubling any embedded double quote.
+func ftsPhrase(s string) string {
+	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
+}
+
+// BuildFilter converts a search string into a SQL WHERE clause fragment and
+// the named arguments it references. It parses key:value pairs, resolves
+// aliases, and routes terms to the appropriate FTS tables or direct SQL
+// conditions. Every user-supplied value is bound as an argument, except the
+// deliberate "raw:" filter, which is SQL by design.
+//
+// Un-prefixed terms are matched per term on both FTS tables, and the terms
+// are combined with "logical" (AND by default). The bare token "ai+" is a
+// flag: it adds an AI (CLIP) match to every un-prefixed term, so each term
+// becomes (porter OR unicode OR ai). "ai:phrase" is an AI-only term that may
+// be repeated; each is combined with the other filters by "logical". AI
+// matches are resolved through lookup (nil means ML is unavailable); a lookup
+// failure fails the whole build.
 //
 // "random:N" is not a filter but a modifier: it asks for N random items out of
 // whatever the filters match. It is returned separately as randomN (0 when
@@ -76,18 +119,47 @@ func isRestrictedCol(col string) bool {
 // "logical" combination. A missing, non-numeric or non-positive N means
 // defaultRandomCount. A bare word "random" (no colon) is an ordinary text term.
 // If "random:" is given more than once, the last one wins.
-func BuildFilter(searchStr string) (filter string, randomN int) {
+func BuildFilter(searchStr string, lookup AILookup) (filter string, args []interface{}, randomN int, err error) {
 	if strings.TrimSpace(searchStr) == "" {
-		return "", 0
+		return "", nil, 0, nil
+	}
+
+	b := &sqlBuilder{}
+
+	// aiSet returns the SQL condition matching the uuids found for term.
+	aiCache := map[string]string{}
+	aiSet := func(term string) (string, error) {
+		if cond, ok := aiCache[term]; ok {
+			return cond, nil
+		}
+		if lookup == nil {
+			return "", ErrMLUnavailable
+		}
+		ids, err := lookup(term)
+		if err != nil {
+			return "", err
+		}
+		if ids == nil {
+			ids = []string{}
+		}
+		js, err := json.Marshal(ids)
+		if err != nil {
+			return "", err
+		}
+		cond := fmt.Sprintf("uuid IN (SELECT value FROM json_each(%s))", b.bind(string(js)))
+		aiCache[term] = cond
+		return cond, nil
 	}
 
 	// Split respecting quoted strings
 	filterItems := splitRespectingQuotes(searchStr)
 
 	logical := "AND"
+	aiPlus := false
 	var textFilters []string
 	var metaFilters []string
-	var broadFilters []string
+	var broadTerms []string
+	var aiTerms []string
 	var otherFilters []string
 
 	for _, item := range filterItems {
@@ -95,10 +167,14 @@ func BuildFilter(searchStr string) (filter string, randomN int) {
 		key, value, hasColon := splitKeyValue(item)
 
 		if !hasColon {
+			if strings.EqualFold(item, "ai+") {
+				aiPlus = true
+				continue
+			}
 			// Un-prefixed: search across all columns in both FTS tables
 			term := stripQuotes(item)
 			if term != "" {
-				broadFilters = append(broadFilters, term)
+				broadTerms = append(broadTerms, term)
 			}
 			continue
 		}
@@ -113,14 +189,26 @@ func BuildFilter(searchStr string) (filter string, randomN int) {
 
 		switch col {
 		case "logical":
-			logical = strings.ToUpper(filterStr)
+			// Interpolated into SQL below, so accept only the two operators.
+			switch up := strings.ToUpper(filterStr); up {
+			case "AND", "OR":
+				logical = up
+			}
 		case "random":
 			randomN = defaultRandomCount
 			if n, err := strconv.Atoi(filterStr); err == nil && n > 0 {
 				randomN = n
 			}
+		case "ai":
+			if filterStr != "" {
+				aiTerms = append(aiTerms, filterStr)
+			}
 		case "rating":
-			otherFilters = append(otherFilters, fmt.Sprintf("rating = %s", value))
+			if n, err := strconv.Atoi(filterStr); err == nil {
+				otherFilters = append(otherFilters, "rating = "+b.bind(n))
+			} else {
+				otherFilters = append(otherFilters, "rating = "+b.bind(filterStr))
+			}
 		case "private":
 			val := 0
 			if strings.EqualFold(filterStr, "true") || filterStr == "1" {
@@ -128,78 +216,67 @@ func BuildFilter(searchStr string) (filter string, randomN int) {
 			}
 			otherFilters = append(otherFilters, fmt.Sprintf("coalesce(is_private, 0) = %d", val))
 		case "uuid":
-			otherFilters = append(otherFilters, fmt.Sprintf("uuid = '%s'", filterStr))
+			otherFilters = append(otherFilters, "uuid = "+b.bind(filterStr))
 		case "raw":
 			otherFilters = append(otherFilters, filterStr)
 		default:
 			if isRestrictedCol(col) {
 				table := getColTable(col)
 				if table == "text" {
-					textFilters = append(textFilters, fmt.Sprintf(`{%s} : ( "%s" )`, col, filterStr))
+					textFilters = append(textFilters, fmt.Sprintf(`{%s} : ( %s )`, col, ftsPhrase(filterStr)))
 				} else if table == "meta" {
-					metaFilters = append(metaFilters, fmt.Sprintf(`{%s} : ( "%s"* )`, col, filterStr))
+					metaFilters = append(metaFilters, fmt.Sprintf(`{%s} : ( %s* )`, col, ftsPhrase(filterStr)))
 				}
 			}
 			// Ignore unknown columns
 		}
 	}
 
-	// Build the FTS filter clause(s)
-	ftsClause := buildFtsClause(textFilters, metaFilters, broadFilters, logical)
-	allOtherFilters := strings.Join(otherFilters, " "+logical+" ")
-
-	var allFilters []string
-	if ftsClause != "" {
-		allFilters = append(allFilters, ftsClause)
-	}
-	if allOtherFilters != "" {
-		allFilters = append(allFilters, allOtherFilters)
-	}
-
-	if len(allFilters) == 0 {
-		return "", randomN
-	}
-
-	return "( " + strings.Join(allFilters, " "+logical+" ") + " )", randomN
-}
-
-// buildFtsClause constructs the combined FTS subquery clauses.
-func buildFtsClause(textFilters, metaFilters, broadFilters []string, logical string) string {
 	var parts []string
 
-	// Handle broad (un-prefixed) terms: always OR across both tables
-	if len(broadFilters) > 0 {
-		porterTerms := make([]string, len(broadFilters))
-		unicodeTerms := make([]string, len(broadFilters))
-		for i, t := range broadFilters {
-			porterTerms[i] = fmt.Sprintf(`"%s"`, t)
-			unicodeTerms[i] = fmt.Sprintf(`"%s"*`, t)
+	// Un-prefixed terms: each is its own (porter OR unicode [OR ai]) group.
+	for _, term := range broadTerms {
+		textMatch := fmt.Sprintf("rowid IN (SELECT rowid FROM %s WHERE %s MATCH %s)", ftsPorterTable, ftsPorterTable, b.bind(ftsPhrase(term)))
+		metaMatch := fmt.Sprintf("rowid IN (SELECT rowid FROM %s WHERE %s MATCH %s)", ftsUnicodeTable, ftsUnicodeTable, b.bind(ftsPhrase(term)+"*"))
+		group := textMatch + " OR " + metaMatch
+		if aiPlus {
+			cond, err := aiSet(term)
+			if err != nil {
+				return "", nil, 0, err
+			}
+			group += " OR " + cond
 		}
-		porterExpr := strings.Join(porterTerms, " "+logical+" ")
-		unicodeExpr := strings.Join(unicodeTerms, " "+logical+" ")
-
-		textMatch := fmt.Sprintf("rowid IN (SELECT rowid FROM %s WHERE %s MATCH '%s')", ftsPorterTable, ftsPorterTable, porterExpr)
-		metaMatch := fmt.Sprintf("rowid IN (SELECT rowid FROM %s WHERE %s MATCH '%s')", ftsUnicodeTable, ftsUnicodeTable, unicodeExpr)
-		parts = append(parts, fmt.Sprintf("(%s OR %s)", textMatch, metaMatch))
+		parts = append(parts, "("+group+")")
 	}
 
-	// Handle column-prefixed terms routed to porter FTS
+	// Column-prefixed terms routed to porter FTS
 	if len(textFilters) > 0 {
 		matchExpr := strings.Join(textFilters, " "+logical+" ")
-		parts = append(parts, fmt.Sprintf("rowid IN (SELECT rowid FROM %s WHERE %s MATCH '%s')", ftsPorterTable, ftsPorterTable, matchExpr))
+		parts = append(parts, fmt.Sprintf("rowid IN (SELECT rowid FROM %s WHERE %s MATCH %s)", ftsPorterTable, ftsPorterTable, b.bind(matchExpr)))
 	}
 
-	// Handle column-prefixed terms routed to unicode FTS
+	// Column-prefixed terms routed to unicode FTS
 	if len(metaFilters) > 0 {
 		matchExpr := strings.Join(metaFilters, " "+logical+" ")
-		parts = append(parts, fmt.Sprintf("rowid IN (SELECT rowid FROM %s WHERE %s MATCH '%s')", ftsUnicodeTable, ftsUnicodeTable, matchExpr))
+		parts = append(parts, fmt.Sprintf("rowid IN (SELECT rowid FROM %s WHERE %s MATCH %s)", ftsUnicodeTable, ftsUnicodeTable, b.bind(matchExpr)))
 	}
+
+	// Explicit AI-only terms
+	for _, term := range aiTerms {
+		cond, err := aiSet(term)
+		if err != nil {
+			return "", nil, 0, err
+		}
+		parts = append(parts, cond)
+	}
+
+	parts = append(parts, otherFilters...)
 
 	if len(parts) == 0 {
-		return ""
+		return "", nil, randomN, nil
 	}
 
-	return strings.Join(parts, " "+logical+" ")
+	return "( " + strings.Join(parts, " "+logical+" ") + " )", b.args, randomN, nil
 }
 
 // splitRespectingQuotes splits a string by whitespace but keeps quoted

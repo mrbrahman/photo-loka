@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"photo-loka/internal/database"
+	"photo-loka/internal/ml"
 )
 
 // DayGroup represents a day with its grouped items for the timeline view.
@@ -57,6 +58,29 @@ const itemSelect = `
       )
     )`
 
+// aiLookup resolves a phrase to uuids through the ML service (CLIP text
+// search). It is the AILookup that RunSearch hands to BuildFilter.
+func aiLookup(term string) ([]string, error) {
+	if !ml.Available() {
+		return nil, ErrMLUnavailable
+	}
+	result, err := ml.SearchByText(term)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrMLFailed, err)
+	}
+	var uuids []string
+	if results, ok := result["results"].([]interface{}); ok {
+		for _, r := range results {
+			if m, ok := r.(map[string]interface{}); ok {
+				if id, ok := m["image_id"].(string); ok {
+					uuids = append(uuids, id)
+				}
+			}
+		}
+	}
+	return uuids, nil
+}
+
 // RunSearch builds and executes a search query, returning either day-grouped or flat results.
 func RunSearch(collectionID *int64, searchStr string, trashed bool, groupByDay bool, orderBy string, dateRange *DateRange) (interface{}, error) {
 	var filters []string
@@ -84,10 +108,14 @@ func RunSearch(collectionID *int64, searchStr string, trashed bool, groupByDay b
 	// asked for "random:N" (see BuildFilter).
 	randomN := 0
 	if searchStr != "" {
-		var parsedCondition string
-		parsedCondition, randomN = BuildFilter(searchStr)
+		parsedCondition, parsedArgs, n, err := BuildFilter(searchStr, aiLookup)
+		if err != nil {
+			return nil, err
+		}
+		randomN = n
 		if parsedCondition != "" {
 			filters = append(filters, parsedCondition)
+			args = append(args, parsedArgs...)
 		}
 	}
 
