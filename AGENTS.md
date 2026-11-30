@@ -202,8 +202,9 @@ release when the tag appears on GitHub.
    - Then bullets grouped under "New", "Improved" and "Fixed".
    - One bullet per feature, not per commit: merge commits about the same
      feature (even across `go-server:` and `web:`) into one bullet.
-   - Reword for readability, drop scope prefixes, skip `agents:` and other
-     chore commits.
+   - Reword for readability and drop scope prefixes.
+   - Exclude changes to `AGENTS.md` and other agent config (`agents:`
+     commits): they are not app features. Also skip other chore commits.
 4. **Publish.** Show the notes, then run without asking again:
    - `gh release create vX.Y.Z --target <HEAD sha> --title vX.Y.Z --notes-file <tmpfile>`
      (this creates the tag on GitHub, which starts the CI build)
