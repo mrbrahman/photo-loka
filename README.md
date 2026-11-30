@@ -70,39 +70,7 @@ The photo collection is a common space, open to everyone in the household by def
 - Slideshow
 - Item info panel - view camera, dates, location (with map), recognized faces, and keywords. Edit filename and description
 - View Trash and empty/restore
-- Search photos based on their metadata, using SQLite FTS5
-    1. Github *like* search features (key value pairs)
-       e.g. `album_name:trip camera:samsung type:video` (`album:` is also accepted as an alias for `album_name:`)
-    2. When multiple conditions are present, by default they are "AND"ed.
-        e.g. `album_name:trip camera:samsung type:video`
-        will translate as
-        `{album_name}: "trip"* AND {camera}: "samsung"* AND {type}: "video"*`
-    3. This can be overwritten using the "logical" or "l" input. E.g. `l:or`
-    4. The input from "logical" keyword applies to all conditions
-        e.g. `album_name:trip camera:samsung type:video l:or`
-        will translate as
-        `{album_name}: "trip"* OR {camera}: "samsung"* OR {type}: "video"*`
-    5. Any un-prefixed condition will be applied to/restricted to all [search-enabled columns](go-server/internal/search/query_builder.go#L15).
-       Each un-prefixed term is matched on its own (so `beach f0002` can match an album name and a filename)
-       and the terms are combined with the "logical" setting
-    6. For advanced needs (including querying non restricted columns - for e.g. `capture_time`), use the "raw"
-       input using SQLite FTS syntax. This will be used as-is in the filter.
-        e.g.
-          - `raw:"metadata match '{album_name}: (states* AND trip*)'"`
-          - `raw:"strftime('%W',capture_time)=strftime('%W',date()) and strftime('%Y',capture_time) != strftime('%Y',date())"` (all 'past' photos of current week)
-    7. "raw" can be clubbed with other filters, if needed
-    8. AI-powered semantic search using image embeddings (needs the ML service)
-       - `ai:"sunset on a beach"` is an AI-only term: it finds visually similar photos, with no text match.
-         It combines with other conditions like any other term, and can be repeated
-         (e.g. `ai:"playing at the beach" ai:"watching sunset" l:or`). Each `ai:` term is one ML call.
-       - `ai+` makes every un-prefixed term also match by AI, so `beach "watching sunset" ai+` means
-         each term matches by text OR by AI. Without `ai+`, un-prefixed terms never call the ML service.
-       - If the ML service is unavailable or fails, a search that uses `ai:` or `ai+` returns an error.
-    9. `random:N` returns N random items from whatever the other conditions match
-       e.g. `album:trip random:100`, or just `random:200` for 200 random items from the whole library.
-       `random:` with no number (or an invalid one) means 5000. It does not change how the other
-       conditions combine (`l:or`), and the picked items are shown in the usual order. Every search picks
-       a new set. A plain word "random" (no colon) is still a normal text search.
+- Search photos by metadata (album, date, people, location, camera and more) using `key:value` terms, with optional AI search by image content. See [Searching](docs/search.md)
 
 ## Flagship feature - Digital Photo Frames!
 
