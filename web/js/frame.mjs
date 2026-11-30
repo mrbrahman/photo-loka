@@ -1,18 +1,19 @@
-// cherry-pick shoelace components
-import 'shoelace/components/icon/icon.js';
-import 'shoelace/components/icon-button/icon-button.js';
-import 'shoelace/components/rating/rating.js';
-
-import './components/pl-slide.js';
-import './components/pl-slide-media.js';
-import './components/pl-item-info.js';
-
+// The frame page has no dependencies on the rest of the app's components (or on
+// any CDN): slides are plain DOM built by frame-slide.mjs.
 import { getNextFrameItem, requestPairing, claimPairing } from './api/frame-api.mjs';
+import { createFrameSlide, attachSlide, startSlide, disposeSlide } from './frame-slide.mjs';
 
 const IMAGE_DISPLAY_DURATION = 7000;
 // Length of the dissolve between slides (the fade-in, and how long the old
 // slide stays underneath before it is removed).
 const TRANSITION_MS = 1500;
+// How long an image keeps zooming and panning: its time on screen (the display
+// time plus the next slide's dissolve over it), plus slack for the next slide's
+// fetch and load, so the motion does not stall before it is replaced.
+const DRIFT_SLACK_MS = 2000;
+const MOTION_MS = IMAGE_DISPLAY_DURATION + TRANSITION_MS + DRIFT_SLACK_MS;
+// Wait before trying the next item when an item's media fails to load.
+const SKIP_BROKEN_MS = 3000;
 const EMPTY_PLAYLIST_RETRY = 30000;
 const EMPTY_PLAYLIST_RETRY_SHOWING = 5000;
 
@@ -276,7 +277,7 @@ function goUnpaired() {
   }
   clearError();
   paused = false;
-  document.querySelectorAll('pl-slide').forEach(slide => slide.remove());
+  document.querySelectorAll('.frame-slide').forEach(disposeSlide);
   start();
 }
 
@@ -292,8 +293,8 @@ function setupSSE() {
       paused = false;
       clearError();
       requestWakeLock();
-      let currentSlide = document.querySelector('pl-slide[data-visible]');
-      if (currentSlide?.item?.data?.type?.startsWith('image')) {
+      let currentSlide = document.querySelector('.frame-slide[data-visible]');
+      if (currentSlide?.dataset.type?.startsWith('image')) {
         scheduleLoop(IMAGE_DISPLAY_DURATION);
       } else {
         loop();
@@ -310,8 +311,8 @@ function setupSSE() {
         paused = false;
         clearError();
         requestWakeLock();
-        let currentSlide = document.querySelector('pl-slide[data-visible]');
-        if (currentSlide?.item?.data?.type?.startsWith('image')) {
+        let currentSlide = document.querySelector('.frame-slide[data-visible]');
+        if (currentSlide?.dataset.type?.startsWith('image')) {
           scheduleLoop(IMAGE_DISPLAY_DURATION);
         } else {
           loop();
@@ -381,51 +382,48 @@ function loop(){
     if (!data) {
       // Keep a photo that is already on screen and retry soon; with nothing on
       // screen, say why and retry less often.
-      const showing = document.querySelector('pl-slide[data-visible]');
+      const showing = document.querySelector('.frame-slide[data-visible]');
       if (!showing) showError('No items to show yet');
       scheduleLoop(showing ? EMPTY_PLAYLIST_RETRY_SHOWING : EMPTY_PLAYLIST_RETRY);
       return;
     }
     // Create new slide, initially hidden
-    let slide = Object.assign(document.createElement('pl-slide'), {
-      albumname: data.album,
-      item: data.item,
-      slideshowMode: true
-    });
-    slide.style.opacity = '0';
+    const slide = createFrameSlide({ albumName: data.album, item: data.item });
 
-    slide.dataset.type = data.item.data.type;
-
-    slide.addEventListener('pl-slide-ready', () => {
+    slide.addEventListener('slide-ready', () => {
       // Dissolve: the new slide fades in on top of the old one, which stays
       // fully opaque underneath (no dip to black) and is removed once the new
-      // slide is fully visible. Slides are stacked by the pl-slide rule in
+      // slide is fully visible. Slides are stacked by the .frame-slide rule in
       // frame.html; the old one no longer counts as the current slide.
-      let oldSlide = document.querySelector('pl-slide[data-visible]');
+      let oldSlide = document.querySelector('.frame-slide[data-visible]');
       if (oldSlide) {
         oldSlide.removeAttribute('data-visible');
-        setTimeout(() => oldSlide.remove(), TRANSITION_MS);
+        setTimeout(() => disposeSlide(oldSlide), TRANSITION_MS);
       }
       slide.dataset.visible = 'true';
       void slide.offsetWidth; // commit opacity 0 so the transition below runs
       slide.style.transition = `opacity ${TRANSITION_MS}ms`;
       slide.style.opacity = '1';
+      startSlide(slide, MOTION_MS);
 
-      // For images, advance after 4 seconds
       if (data.item.data.type.startsWith('image')) {
         // While paused, the resume handler arms the timer.
         if (!paused) scheduleLoop(IMAGE_DISPLAY_DURATION);
       } else if (data.item.data.type.startsWith('video')) {
         // For videos, advance when video ends
-        slide.addEventListener('pl-slideshow-video-ended', loop, { once: true });
-      } 
+        slide.addEventListener('slide-video-ended', loop, { once: true });
+      }
     }, { once: true });
 
+    // Media that cannot be loaded: drop the slide (whatever is on screen stays)
+    // and move on to the next item.
+    slide.addEventListener('slide-error', () => {
+      console.error('Failed to load media for', data.item.data.id);
+      disposeSlide(slide);
+      scheduleLoop(SKIP_BROKEN_MS);
+    }, { once: true });
 
-    document.body.appendChild(slide);
-    if(data.item.data.type.startsWith('video')){
-      slide.play = true;
-    }
+    attachSlide(slide);
   })
   .catch(err => {
     console.error('Failed to fetch next item:', err);
@@ -453,10 +451,10 @@ document.addEventListener('visibilitychange', () => {
   } else if (paused) {
     paused = false;
     requestWakeLock();
-    let currentSlide = document.querySelector('pl-slide[data-visible]');
+    let currentSlide = document.querySelector('.frame-slide[data-visible]');
     if (currentSlide) {
       // For images, restart the timer
-      if (currentSlide.item?.data?.type?.startsWith('image')) {
+      if (currentSlide.dataset.type?.startsWith('image')) {
         scheduleLoop(IMAGE_DISPLAY_DURATION);
       }
     } else {

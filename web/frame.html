@@ -9,19 +9,6 @@
   <link rel="icon" type="image/x-icon" href="assets/icon-454.png">
   <link rel="manifest" href="frame-manifest.json">
 
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@shoelace-style/shoelace@2.15.1/cdn/themes/light.css" />
-  <script data-shoelace="https://cdn.jsdelivr.net/npm/@shoelace-style/shoelace@2.15.1/cdn/"></script>
-
-  <script type="importmap">
-  {
-    "imports": {
-      "shoelace/": "https://cdn.jsdelivr.net/npm/@shoelace-style/shoelace@2.15.1/cdn/",
-      "navigo": "https://unpkg.com/navigo@8.11.1/lib/navigo.min.js",
-      "cronstrue": "https://cdn.jsdelivr.net/npm/cronstrue@2.50.0/+esm",
-      "leaflet-css": "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-    }
-  }
-  </script>
   <style>
       body {
         /* position: relative; */
@@ -32,15 +19,56 @@
         margin: 0px;
         padding: 0px;
       }
+      /* The frame page loads nothing from a CDN: slides are plain DOM built by
+         js/frame-slide.mjs. */
+
       /* Slides sit on top of each other so a new slide can fade in over the old
-         one. Without this they stack down the page and the new one is off-screen
-         until the old one is removed. The opaque background makes the whole
-         slide a layer: where a narrower photo does not reach, the old photo
-         fades to black instead of staying fully visible until it is removed. */
-      pl-slide {
+         one. The opaque background makes the whole slide a layer: where a
+         narrower photo does not reach, the old photo fades to black instead of
+         staying fully visible until it is removed. Slides start hidden;
+         frame.mjs fades them in. */
+      .frame-slide {
         position: fixed;
         inset: 0;
         background-color: black;
+        opacity: 0;
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      }
+      .frame-media {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        overflow: hidden;
+      }
+      .frame-media img, .frame-media video {
+        max-width: 100%;
+        max-height: 100%;
+      }
+      /* Album date and name, top left */
+      .frame-overlay {
+        position: absolute;
+        top: 10px;
+        left: 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        color: white;
+      }
+      @media (min-width: 768px) {
+        .frame-overlay {
+          flex-direction: row;
+          align-items: baseline;
+          gap: 0;
+        }
+        .frame-album::before {
+          content: '\00b7';
+          margin: 0 8px;
+        }
+        .frame-album:empty::before {
+          content: none;
+        }
       }
   </style>
 </head>

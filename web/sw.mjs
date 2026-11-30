@@ -43,7 +43,7 @@
 
 // Bump this version whenever you deploy frontend changes.
 // The browser compares sw.mjs byte-for-byte; a changed VERSION triggers an update.
-const VERSION = '4.48.5';
+const VERSION = '4.49.1';
 
 const CACHE_NAME = `photo-loka-${VERSION}`;
 

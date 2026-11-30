@@ -1,6 +1,7 @@
 import {notify} from '../utils.mjs';
 import { updateRating } from '../api/media-api.mjs';
 import { formatDayHeader } from '../album-path.mjs';
+import { imageUrl, videoUrl } from '../media-urls.mjs';
 
 import sheet from "./styles/pl-slide-media.css" with { type: "css" };
 
@@ -81,7 +82,7 @@ class PlSlideMedia extends HTMLElement {
 
     if (this.item?.data?.type?.startsWith('image')) {
       let img = Object.assign(document.createElement('img'), {
-        src: `/api/getImage?uuid=${this.item.data.id}`
+        src: imageUrl(this.item.data.id)
       });
 
       img.onload = () => {
@@ -101,7 +102,7 @@ class PlSlideMedia extends HTMLElement {
       });
 
       let src = Object.assign(document.createElement('source'), {
-        src: `/api/getVideo?uuid=${this.item.data.id}&quality=${window.innerWidth >= 1281 ? 'original' : 'compressed'}`
+        src: videoUrl(this.item.data.id)
       });
 
       let txt = 'Cannot play video';
