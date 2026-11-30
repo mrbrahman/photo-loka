@@ -2,8 +2,10 @@
 
 Photo-Loka is a no-frills, self-hosted photo/video/audio library for a family.
 Single developer and user; many edges are deliberately rough. `README.md` is
-the full reference (features, install, search syntax, architecture). Read it
-when a task touches product behavior.
+the overview (features, install, architecture), with detail in `docs/` (search,
+frames, user management, collections, systemd, development) and design docs in
+`docs/design/` (start with `architecture.md`). Read the relevant one when a task
+touches product behavior. Design docs name packages and components, not files.
 
 ## Philosophy (constrains design decisions)
 
@@ -54,7 +56,7 @@ when a task touches product behavior.
   not individually revocable); API tokens are stored hashed in `api_tokens`
   (`pl_` prefix) and revocable. Self-service routes live under `/api/me`
   (`internal/account`). CLI (bootstrap and recovery only): `create-user`, `unlock-user`, `reset-password`.
-  `README.md` "User management" documents it; update it when this changes.
+  `docs/user-management.md` documents it; update it when this changes.
 - A read-only role was deliberately deferred to fine-grained access control
   (it needs a `users` table rebuild to widen the role CHECK constraint).
 
@@ -80,6 +82,7 @@ Do not conflate "here's how I'd do it" with "let me do it now". The user wants t
 - Verify completeness
 - Ask when uncertain
 - Be systematic, not selective
+- **Keep docs in sync** - When a change affects behavior a doc describes, update that doc in the same change. User-facing docs live in `docs/` (plus the `README.md` overview); design docs live in `docs/design/`. Use judgment: skip it for changes that do not alter what a doc says. Design docs name packages and components, not files, so they rarely need edits for a file-level change. Update `docs/design/architecture.md` when a package or major web component is added, removed or changes role. If a doc is wrong or stale and you are not fixing it now, say so rather than leaving it silently
 
 ## Communication style
 
