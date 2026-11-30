@@ -27,10 +27,24 @@ type ManualPauseState struct {
 	ResumeAtSchedule *bool `json:"resumeAtSchedule"`
 }
 
-// FrameState holds the in-memory runtime state for a single frame.
+// FrameState holds the in-memory runtime state for a single frame. It is not
+// persisted: a restart rebuilds it from the DB (LoadAllFrames).
+//
+// The playlist and the position in it live here, on the server, not in the
+// browser. Whichever browser holds the frame's token advances the same
+// CurrIdx, so the position survives a page reload, and an admin's edit or the
+// reset schedule can replace the playlist without the page knowing.
+//
+// A frame is paused when either pause state is set (GetNextItem answers
+// ErrFramePaused):
+//   - AutoPause follows the frame's daily pause range: cron jobs set it at the
+//     start of the range and clear it at the end (SetAutoPause).
+//   - ManualPause is set by an admin (PauseFrame). With ResumeAtSchedule it is
+//     cleared together with AutoPause at the end of the daily range;
+//     otherwise only an admin's ResumeFrame clears it.
 type FrameState struct {
-	Items       []interface{}
-	CurrIdx     int
+	Items       []interface{} // playlist: the frame's search results, in display order
+	CurrIdx     int           // position of the item last returned; -1 before the first
 	AutoPause   PauseState
 	ManualPause ManualPauseState
 	LastSeen    time.Time // last request from the frame's browser (zero = never since startup)

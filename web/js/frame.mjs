@@ -1,5 +1,32 @@
-// The frame page has no dependencies on the rest of the app's components (or on
-// any CDN): slides are plain DOM built by frame-slide.mjs.
+// The frame page: a browser used as a digital photo frame (served at
+// /frame.html). The server side is internal/frames.
+//
+// The page has no dependencies on the rest of the app's components (or on any
+// CDN): slides are plain DOM built by frame-slide.mjs.
+//
+// Lifecycle (the `mode` variable):
+//   starting -> start() asks the server for pairing (POST /frame/pair/request).
+//     - the browser already holds a valid token cookie -> startSlideshow()
+//     - otherwise the server returns a code; mode 'pairing': the code is shown
+//       and listenForApproval() waits on /frame/pair/events until an admin
+//       approves it (Admin > Frames), then claimPairing() makes the server set
+//       the token cookie and startSlideshow() runs.
+//   running -> loop() fetches the next item (GET /frame/getNext) and shows it;
+//     /frame/events delivers pause, resume and unpaired. goUnpaired() tears the
+//     slideshow down and returns to pairing when the server stops recognising
+//     the frame (unpaired or deleted by an admin).
+//
+// Events from the server (JSON in the data field of each SSE message):
+//   /frame/events:       connected, pause, resume, unpaired, reload
+//   /frame/pair/events:  connected, approved, rejected
+// `reload` (the server rebuilt the playlist) is ignored on purpose: the next
+// getNext already returns an item from the new playlist.
+// `connected` carries the server's version and the web app version it serves;
+// see "Updates" below.
+//
+// The rest of the file, in order: fullscreen on a gesture, hiding the mouse
+// pointer, the pairing screen, the slideshow loop, and the page lifecycle
+// handlers.
 import { getNextFrameItem, requestPairing, claimPairing } from './api/frame-api.mjs';
 import { createFrameSlide, attachSlide, startSlide, disposeSlide } from './frame-slide.mjs';
 

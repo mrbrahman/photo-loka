@@ -15,10 +15,15 @@ import (
 // finds items indexed on the batch's date). The push package only transports
 // this; the batch-end caller fills it in and the service worker interprets it.
 //
-// This shape is specific to the one notification we have today (new items
-// indexed, click-through to a collection-scoped search). When other
-// notification kinds arrive, revisit this (e.g. a type discriminator) as its
-// own change rather than speculatively generalizing now.
+// There are two kinds of notification, told apart by whether URL is set:
+//   - new items indexed (internal/pipeline): CollectionID + Query; a click opens
+//     that collection's search, and the per-collection tag makes a newer batch
+//     replace the previous notification;
+//   - a frame asking to be paired (internal/frames): URL opens Admin > Frames,
+//     and a unique Tag makes each request stack.
+//
+// The service worker interprets both (see web/sw.mjs). Keep the shape this
+// small until a third kind needs more (e.g. a type discriminator).
 type Payload struct {
 	Title        string `json:"title"`
 	Body         string `json:"body"`

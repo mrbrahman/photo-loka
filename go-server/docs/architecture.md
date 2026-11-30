@@ -71,6 +71,7 @@ The Go server is a complete port of the Node.js Photo-Loka backend. It compiles 
 
 | File | Purpose |
 |------|---------|
+| `appversion.go` | readAppVersion: reads `VERSION` from the served `sw.mjs` (embedded or from disk); passed to `frames.Init` so frame pages can report which web app version they run. |
 | `server.go` | Server struct holds all handlers. New() sets gin.ReleaseMode, adds Recovery, request logger (skips thumbnail/asset requests), static file serving (../web with no-cache). setupRoutes() wires: public (/api/authn, /frame), authenticated (/api with auth middleware), admin (/api/admin with auth+admin). Run() starts listener with graceful shutdown on SIGINT/SIGTERM (10s timeout). Health and ping endpoints. |
 
 ### internal/collections/
@@ -170,7 +171,7 @@ The Go server is a complete port of the Node.js Photo-Loka backend. It compiles 
 | `token.go` | Frame token auth: opaque token, SHA-256 hash stored, HttpOnly `frameToken` cookie (re-issued on use). FrameFromRequest, issueToken, UnpairFrame. |
 | `pairing.go` | In-memory pairing requests (code, a global cap on pending requests, TTL once no event stream is open). CreateRequest (notifies admins via push.NotifyAdmins), ApproveRequest (create new frame or attach to existing), RejectRequest, ClaimRequest (issues the token). |
 | `admin_events.go` | Change signals for the admin Frames page (pending requests / frame status). |
-| `handler.go` | Frame (/frame): GET /getNext, /getPrev, /events (SSE; need a paired frame's token cookie); POST /pair/request, GET /pair/events (SSE), POST /pair/claim (no auth, `framePairId` cookie). Admin: POST /loadAllFrames, GET /getAllFrames, PUT /updateFrame/:id, DELETE /deleteFrame/:id, POST /pauseFrame/:id, /resumeFrame/:id, /unpairFrame/:id, GET /getFrameRequests, POST /approveFrameRequest/:id, /rejectFrameRequest/:id, GET /frameEvents (SSE). |
+| `handler.go` | Frame (/frame): GET /getNext, /getPrev, /events (SSE: connected, pause, resume, reload, unpaired; needs a paired frame's token cookie). The `connected` event of the frame and pairing streams carries the server version (process start time) and, via `Init(appVersion)`, the served web app version; a frame page reloads itself when the server version changes; POST /pair/request, GET /pair/events (SSE), POST /pair/claim (no auth, `framePairId` cookie). Admin: POST /loadAllFrames, GET /getAllFrames, PUT /updateFrame/:id, DELETE /deleteFrame/:id, POST /pauseFrame/:id, /resumeFrame/:id, /unpairFrame/:id, GET /getFrameRequests, POST /approveFrameRequest/:id, /rejectFrameRequest/:id, GET /frameEvents (SSE). |
 
 ### internal/jobs/
 

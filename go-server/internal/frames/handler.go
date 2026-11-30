@@ -143,7 +143,11 @@ func clientIP(c *gin.Context) string {
 	return strings.TrimPrefix(c.ClientIP(), "::ffff:")
 }
 
-// frameItemResponse writes the result of GetNextItem / GetPrevItem.
+// frameItemResponse writes the result of GetNextItem / GetPrevItem. A paused
+// frame is answered 423 (the page shows a notice and waits for the resume
+// event); a frame whose playlist is empty (its search matches nothing, or it
+// is being rebuilt) gets 200 with a null body, which the page treats as "ask
+// again later".
 func frameItemResponse(c *gin.Context, item interface{}, err error) {
 	if err != nil {
 		if errors.Is(err, ErrFramePaused) {
@@ -176,6 +180,21 @@ func getPrev(c *gin.Context) {
 
 // events is the SSE endpoint for frame push notifications.
 // GET /frame/events
+//
+// Events (all written as {"type": ...}):
+//
+//	connected  first event; carries the server version and the served app
+//	           version (see connectedEvent)
+//	pause      the frame was paused (manually, or by its daily pause range)
+//	resume     the frame was resumed
+//	reload     the playlist was rebuilt (edit, reset schedule); the page needs
+//	           to do nothing, its next getNext returns the new items
+//	unpaired   the token was revoked or the frame was deleted; the page goes
+//	           back to pairing
+//
+// A frame has one stream at a time: a new connection replaces the previous one
+// (see RegisterSSEClient). While the stream is open the frame counts as online
+// in Admin > Frames.
 func events(c *gin.Context) {
 	frameID := c.GetInt64("frameId")
 
@@ -269,8 +288,10 @@ func pairRequestHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": status, "code": req.Code})
 }
 
-// pairEvents streams the outcome of this browser's pairing request: an
-// "approved" or "rejected" event. While it is open the request does not expire.
+// pairEvents streams the outcome of this browser's pairing request: "connected"
+// first (with the server versions, like the frame stream), then "approved" or
+// "rejected". While it is open the request does not expire, so a frame can wait
+// on its code for days (see pairing.go).
 // GET /frame/pair/events
 func pairEvents(c *gin.Context) {
 	id, _ := c.Cookie(pairCookieName)

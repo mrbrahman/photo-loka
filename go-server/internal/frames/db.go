@@ -10,13 +10,23 @@ import (
 
 // Frame represents a digital photo frame configuration stored in the database.
 type Frame struct {
-	FrameID         int64   `json:"frame_id"`
-	FrameName       string  `json:"frame_name"`
-	CollectionID    *int64  `json:"collection_id"`
-	SearchStr       string  `json:"search_str"`
-	DisplayOrder    *string `json:"display_order"`
+	FrameID   int64  `json:"frame_id"`
+	FrameName string `json:"frame_name"`
+	// CollectionID limits the playlist to one collection; nil means all of them.
+	CollectionID *int64 `json:"collection_id"`
+	// SearchStr is the playlist: a normal search string (see the README),
+	// including "random:N" to show N random items. Required.
+	SearchStr string `json:"search_str"`
+	// DisplayOrder is "ASC" or "DESC" (by capture time) or "RANDOM"; anything
+	// else, or nil, uses the default order (newest album first).
+	DisplayOrder *string `json:"display_order"`
+	// DailyPauseRange is "HH:mm-HH:mm" (24 hour, may cross midnight, e.g.
+	// "22:00-06:00"): the frame is paused during it every day. Empty = never.
 	DailyPauseRange *string `json:"daily_pause_range"`
-	ResetSchedule   *string `json:"reset_schedule"`
+	// ResetSchedule is a cron expression: when it fires the playlist is rebuilt
+	// (the search is run again), so new items appear and "random:N" and RANDOM
+	// pick a new set. Empty = never.
+	ResetSchedule *string `json:"reset_schedule"`
 
 	// TokenHash is the SHA-256 (hex) of the frame's token; nil when the frame
 	// is not paired. Never serialized. PairedAt is when the token was issued.
