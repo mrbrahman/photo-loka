@@ -46,6 +46,9 @@ var router *gin.Engine
 func Setup(webFS http.FileSystem) {
 	gin.SetMode(gin.ReleaseMode)
 
+	// Frames report the web app version the server is serving.
+	frames.Init(func() string { return readAppVersion(webFS) })
+
 	router = gin.New()
 	router.Use(gin.Recovery())
 

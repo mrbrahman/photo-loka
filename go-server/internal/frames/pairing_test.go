@@ -1,6 +1,7 @@
 package frames
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -325,5 +326,45 @@ func TestHTTP_PairingCookies(t *testing.T) {
 	w = do("GET", "/frame/getNext", tok)
 	if c := cookie(w, tokenCookieName); w.Code != http.StatusUnauthorized || c == nil || c.MaxAge >= 0 {
 		t.Errorf("after unpair: %d, cookie %+v; want 401 and cleared cookie", w.Code, c)
+	}
+}
+
+// The connected event carries the server version, which the frame page uses to
+// notice a server restart (stable within a process), and the served app version
+// when known.
+func TestConnectedEvent(t *testing.T) {
+	type payload struct {
+		Type    string `json:"type"`
+		Version string `json:"version"`
+		App     string `json:"app"`
+	}
+	parse := func(ev string) payload {
+		t.Helper()
+		if !strings.HasPrefix(ev, "data: ") || !strings.HasSuffix(ev, "\n\n") {
+			t.Fatalf("not an SSE data event: %q", ev)
+		}
+		var p payload
+		if err := json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(ev, "data: "))), &p); err != nil {
+			t.Fatalf("event is not valid JSON: %v (%q)", err, ev)
+		}
+		return p
+	}
+	t.Cleanup(func() { appVersionFn = nil })
+
+	appVersionFn = nil
+	p := parse(connectedEvent())
+	if p.Type != "connected" || p.Version == "" || p.Version != serverVersion {
+		t.Errorf("payload = %+v, want type connected and version %q", p, serverVersion)
+	}
+	if p.App != "" || strings.Contains(connectedEvent(), `"app"`) {
+		t.Errorf("app version present although none is known: %q", connectedEvent())
+	}
+	if connectedEvent() != connectedEvent() {
+		t.Error("event changed between calls within one process")
+	}
+
+	Init(func() string { return "4.51.0" })
+	if p := parse(connectedEvent()); p.App != "4.51.0" || p.Version != serverVersion {
+		t.Errorf("payload = %+v, want app 4.51.0 and version %q", p, serverVersion)
 	}
 }

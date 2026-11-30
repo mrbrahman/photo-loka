@@ -16,14 +16,35 @@ const MOTION_MS = IMAGE_DISPLAY_DURATION + TRANSITION_MS + DRIFT_SLACK_MS;
 const SKIP_BROKEN_MS = 3000;
 const EMPTY_PLAYLIST_RETRY = 30000;
 const EMPTY_PLAYLIST_RETRY_SHOWING = 5000;
+// How often to ask the browser to check for a new service worker (it does so
+// itself only about once a day).
+const UPDATE_CHECK_MS = 60 * 60 * 1000;
+// How long the "Frame reloaded" notice stays on screen after an automatic reload.
+const RELOAD_NOTICE_MS = 6000;
+// Never reload twice within this time, whatever the triggers say.
+const RELOAD_GUARD_MS = 30 * 1000;
 
 // Register the app's service worker (same registration the main app makes) so
 // the frame can be installed as an app (see frame-manifest.json). Installed,
 // it opens fullscreen with no gesture. The worker is not needed to run.
+//
+// It is also how a new app version is noticed: when a new worker takes control
+// of a page that was already controlled, the page asks to reload (see "Updates"
+// below). A first-time registration also fires controllerchange (the worker
+// claims the page) and must not reload. Service workers exist only on HTTPS or
+// localhost, so over plain HTTP the server-version check is the only trigger.
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.mjs').catch(err => {
-    console.warn('Service worker registration failed', err);
+  const wasControlled = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (wasControlled) requestReload('new app version');
   });
+  navigator.serviceWorker.register('/sw.mjs')
+    .then(registration => {
+      setInterval(() => registration.update().catch(() => {}), UPDATE_CHECK_MS);
+    })
+    .catch(err => {
+      console.warn('Service worker registration failed', err);
+    });
 }
 
 // Fullscreen in a browser tab needs a user gesture, so a click or an Enter or
@@ -114,6 +135,129 @@ let fetching = false;
 function scheduleLoop(ms) {
   clearTimeout(itemTimer);
   itemTimer = setTimeout(loop, ms);
+}
+
+// --- Updates ---
+//
+// A frame is rarely reloaded, so it would run old code (and a possibly
+// incompatible one) for weeks. Two things tell it that a new version exists:
+//  - the server's version in the "connected" event of its event streams: a
+//    different one than the page first saw means the server restarted, which a
+//    new release always does (see serverVersion in internal/frames);
+//  - a new service worker taking control (above).
+// Either asks for a reload. It happens at the end of the current slide so a
+// photo is not cut short and a video plays to its end, or at once when nothing
+// is playing.
+
+let serverVersion = null;   // version of the server this page first connected to
+let reloadPending = false;
+let reloadReason = '';
+// sessionStorage key carrying the reason across the reload, so the next page
+// can tell the user what happened (see reportLoad).
+const RELOAD_REASON_KEY = 'frameReloadReason';
+
+// Resolves with the app version the server reported in the first "connected"
+// event (null if it sent none). Used by reportLoad when there is no service
+// worker to ask.
+let resolveFirstConnected;
+const firstConnected = new Promise(resolve => { resolveFirstConnected = resolve; });
+
+// Handles the "connected" event of the frame and pairing streams.
+function onConnected(data) {
+  resolveFirstConnected(data.app ?? null);
+  checkServerVersion(data.version);
+}
+
+function checkServerVersion(version) {
+  if (!version) return;
+  if (serverVersion === null) {
+    serverVersion = version;
+  } else if (version !== serverVersion) {
+    requestReload('server restarted');
+  }
+}
+
+function requestReload(reason) {
+  if (reloadPending) return;
+  console.log('Reload requested:', reason);
+  reloadPending = true;
+  reloadReason = reason;
+
+  const idle = paused || mode !== 'running' || !document.querySelector('.frame-slide[data-visible]');
+  if (idle) reloadNow();
+  // Otherwise loop() reloads when it is time for the next slide.
+}
+
+let reloadTimer = null;
+
+function reloadNow() {
+  // After a reload that was served by the old service worker, the new one takes
+  // over moments later and asks again; wait out the guard rather than loop.
+  // (sessionStorage can be unavailable; then there is no guard.)
+  let last = 0;
+  try { last = Number(sessionStorage.getItem('frameReloadedAt') || 0); } catch (e) { /* no guard */ }
+  const wait = RELOAD_GUARD_MS - (Date.now() - last);
+  if (wait > 0) {
+    if (!reloadTimer) reloadTimer = setTimeout(() => { reloadTimer = null; reloadNow(); }, wait);
+    return;
+  }
+  try {
+    sessionStorage.setItem('frameReloadedAt', String(Date.now()));
+    sessionStorage.setItem(RELOAD_REASON_KEY, reloadReason);
+  } catch (e) { /* no guard, no notice */ }
+  location.reload();
+}
+
+// A promise that resolves to null after ms (for use with Promise.race).
+const after = (ms) => new Promise(resolve => setTimeout(() => resolve(null), ms));
+
+// The app version, as reported by the service worker (the VERSION in sw.mjs), or
+// null if there is none (plain HTTP, or registration failed). reportLoad then
+// falls back to the version the server sends.
+async function appVersion() {
+  if (!('serviceWorker' in navigator)) return null;
+  try {
+    const registration = await Promise.race([navigator.serviceWorker.ready, after(2000)]);
+    if (!registration?.active) return null;
+    return await Promise.race([
+      new Promise(resolve => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = (e) => resolve(e.data?.version ?? null);
+        registration.active.postMessage({ type: 'getVersion' }, [channel.port2]);
+      }),
+      after(2000),
+    ]);
+  } catch (e) {
+    return null;
+  }
+}
+
+// Logs the app version on every load. After an automatic reload (see above) it
+// also shows a short notice on screen, so you can tell that the frame picked up
+// new code.
+async function reportLoad() {
+  // Without a service worker (plain HTTP) the server reports the version it
+  // serves in the first "connected" event. With no service worker there is no
+  // cached code, so that is the code this page loaded.
+  let version = await appVersion();
+  if (!version) version = await Promise.race([firstConnected, after(5000)]);
+  console.log('Frame loaded: app', version ?? 'unknown');
+
+  let reason = null;
+  try {
+    reason = sessionStorage.getItem(RELOAD_REASON_KEY);
+    sessionStorage.removeItem(RELOAD_REASON_KEY);
+  } catch (e) { /* no notice */ }
+  if (!reason) return;
+
+  const notice = document.createElement('div');
+  notice.textContent = `Frame reloaded (${reason}${version ? ', app ' + version : ''})`;
+  notice.style.cssText = 'position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); ' +
+    'z-index: 2147483646; padding: 8px 16px; border-radius: 8px; background: rgba(0, 0, 0, 0.7); ' +
+    'color: white; font: 14px system-ui, sans-serif; transition: opacity 1s;';
+  document.body.appendChild(notice);
+  setTimeout(() => { notice.style.opacity = '0'; }, RELOAD_NOTICE_MS);
+  setTimeout(() => notice.remove(), RELOAD_NOTICE_MS + 1000);
 }
 
 // Keeps the screen awake while photos are showing. The Wake Lock API exists
@@ -229,8 +373,11 @@ function listenForApproval() {
   pairEvents = new EventSource('/frame/pair/events');
 
   pairEvents.onmessage = async (event) => {
-    const { type } = JSON.parse(event.data);
-    if (type === 'approved') {
+    const data = JSON.parse(event.data);
+    const type = data.type;
+    if (type === 'connected') {
+      onConnected(data);
+    } else if (type === 'approved') {
       if (claiming) return;
       claiming = true;
       closePairEvents();
@@ -305,7 +452,9 @@ function setupSSE() {
   eventSource.onmessage = (event) => {
     const data = JSON.parse(event.data);
     
-    if (data.type === 'resume') {
+    if (data.type === 'connected') {
+      onConnected(data);
+    } else if (data.type === 'resume') {
       console.log('Resume signal received from server');
       if (paused) {
         paused = false;
@@ -367,6 +516,12 @@ async function reconnectSSE() {
 
 function loop(){
   if (paused || mode !== 'running' || fetching) return;
+
+  // Time for the next slide, and a new version is waiting: reload instead.
+  if (reloadPending) {
+    reloadNow();
+    return;
+  }
 
   clearTimeout(itemTimer);
   itemTimer = null;
@@ -465,6 +620,7 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+reportLoad();
 setupFullscreenOnGesture();
 setupCursorAutoHide();
 requestWakeLock();

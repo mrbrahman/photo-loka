@@ -1,6 +1,7 @@
 package frames
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -98,6 +99,40 @@ func startSSE(c *gin.Context) {
 	c.Writer.Flush()
 }
 
+// serverVersion identifies this server process (its start time). It is sent in
+// the "connected" event of the frame and pairing streams. A frame page that
+// sees a different version than the one it first connected to knows the server
+// was restarted (a new release, most likely) and reloads itself to pick up new
+// code. A reconnect to the same process, e.g. after a network blip, has the
+// same version and changes nothing.
+var serverVersion = strconv.FormatInt(time.Now().UnixNano(), 10)
+
+// appVersionFn returns the version of the web app the server is serving (the
+// VERSION in sw.mjs), or "" if unknown. Set by Init.
+var appVersionFn func() string
+
+// Init sets where the frames package reads the served web app's version from.
+// The version is sent in the "connected" event so a frame page without a
+// service worker (plain HTTP), which cannot ask one for its version, can still
+// report what it is running.
+func Init(appVersion func() string) {
+	appVersionFn = appVersion
+}
+
+// connectedEvent is the first event written on a frame or pairing stream.
+func connectedEvent() string {
+	ev := struct {
+		Type    string `json:"type"`
+		Version string `json:"version"`
+		App     string `json:"app,omitempty"`
+	}{Type: "connected", Version: serverVersion}
+	if appVersionFn != nil {
+		ev.App = appVersionFn()
+	}
+	b, _ := json.Marshal(ev)
+	return "data: " + string(b) + "\n\n"
+}
+
 // sseKeepAlive is how often a comment line is written to an idle stream so a
 // vanished client (unplugged TV, dropped Wi-Fi) is noticed by the failed write
 // instead of looking connected forever.
@@ -151,7 +186,7 @@ func events(c *gin.Context) {
 	defer UnregisterSSEClient(frameID, ch)
 
 	// Send initial connected event
-	io.WriteString(c.Writer, "data: {\"type\":\"connected\"}\n\n")
+	io.WriteString(c.Writer, connectedEvent())
 	c.Writer.Flush()
 
 	clientGone := c.Request.Context().Done()
@@ -247,7 +282,7 @@ func pairEvents(c *gin.Context) {
 	defer detach()
 
 	startSSE(c)
-	io.WriteString(c.Writer, "data: {\"type\":\"connected\"}\n\n")
+	io.WriteString(c.Writer, connectedEvent())
 	if state != "" {
 		io.WriteString(c.Writer, fmt.Sprintf("data: {\"type\":\"%s\"}\n\n", state))
 	}
