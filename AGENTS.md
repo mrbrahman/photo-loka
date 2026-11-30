@@ -209,8 +209,8 @@ release when the tag appears on GitHub.
      comments and documentation, refactors, tests, build, CI and dependency
      changes (including no longer loading something from a CDN), and
      performance work with no visible effect.
-   - A one or two sentence summary of the main themes.
-   - Then bullets grouped under "New", "Improved" and "Fixed".
+   - One short sentence on the main theme, then a flat list of short bullets.
+     No category headings ("New", "Fixed" and so on): it should be a quick read.
    - One bullet per feature, not per commit: merge commits about the same
      feature (even across `go-server:` and `web:`) into one bullet.
    - Reword for readability and drop scope prefixes.
