@@ -91,6 +91,11 @@ The photo collection is a common space, open to everyone in the household by def
     7. "raw" can be clubbed with other filters, if needed
     8. AI-powered semantic search using image embeddings
        e.g. `ai:"sunset on a beach"` to find visually similar photos
+    9. `random:N` returns N random items from whatever the other conditions match
+       e.g. `album:trip random:100`, or just `random:200` for 200 random items from the whole library.
+       `random:` with no number (or an invalid one) means 5000. It does not change how the other
+       conditions combine (`l:or`), and the picked items are shown in the usual order. Every search picks
+       a new set. It cannot be combined with `ai:`. A plain word "random" (no colon) is still a normal text search.
 
 ## Flagship feature - Digital Photo Frames!
 

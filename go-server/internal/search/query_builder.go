@@ -2,8 +2,13 @@ package search
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
+
+// defaultRandomCount is how many items "random:" returns when it has no valid
+// number.
+const defaultRandomCount = 5000
 
 // Columns indexed in the porter FTS table (stemmed, NLP-style search)
 var textCols = []string{"album_name", "description", "keywords"}
@@ -64,9 +69,16 @@ func isRestrictedCol(col string) bool {
 // BuildFilter converts a search string into a SQL WHERE clause fragment.
 // It parses key:value pairs, resolves aliases, and routes terms to the
 // appropriate FTS tables or direct SQL conditions.
-func BuildFilter(searchStr string) string {
+//
+// "random:N" is not a filter but a modifier: it asks for N random items out of
+// whatever the filters match. It is returned separately as randomN (0 when
+// absent) for the caller to apply, and does not change the filter or the
+// "logical" combination. A missing, non-numeric or non-positive N means
+// defaultRandomCount. A bare word "random" (no colon) is an ordinary text term.
+// If "random:" is given more than once, the last one wins.
+func BuildFilter(searchStr string) (filter string, randomN int) {
 	if strings.TrimSpace(searchStr) == "" {
-		return ""
+		return "", 0
 	}
 
 	// Split respecting quoted strings
@@ -102,6 +114,11 @@ func BuildFilter(searchStr string) string {
 		switch col {
 		case "logical":
 			logical = strings.ToUpper(filterStr)
+		case "random":
+			randomN = defaultRandomCount
+			if n, err := strconv.Atoi(filterStr); err == nil && n > 0 {
+				randomN = n
+			}
 		case "rating":
 			otherFilters = append(otherFilters, fmt.Sprintf("rating = %s", value))
 		case "private":
@@ -140,10 +157,10 @@ func BuildFilter(searchStr string) string {
 	}
 
 	if len(allFilters) == 0 {
-		return ""
+		return "", randomN
 	}
 
-	return "( " + strings.Join(allFilters, " "+logical+" ") + " )"
+	return "( " + strings.Join(allFilters, " "+logical+" ") + " )", randomN
 }
 
 // buildFtsClause constructs the combined FTS subquery clauses.

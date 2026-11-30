@@ -1,0 +1,227 @@
+package search
+
+import (
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"sort"
+	"testing"
+
+	"photo-loka/internal/database"
+)
+
+// openTestDB opens a fresh migrated DB with 400 varied items: two collections,
+// four albums, images and videos, ratings 0-5, some trashed or private, some
+// with GPS. Needs the fts5 build tag (as build.sh uses).
+func openTestDB(t *testing.T) {
+	t.Helper()
+	if err := database.Open(filepath.Join(t.TempDir(), "test.sqlite")); err != nil {
+		t.Fatalf("opening db: %v", err)
+	}
+	t.Cleanup(func() { database.Close() })
+
+	albums := []string{"Trip to park", "Birthday party", "Beach holiday", "School day"}
+	makes := []string{"Canon", "Samsung", "Apple"}
+	for i := 0; i < 400; i++ {
+		media := "image"
+		if i%5 == 0 {
+			media = "video"
+		}
+		trashed, private := 0, 0
+		if i%17 == 0 {
+			trashed = 1
+		}
+		if i%13 == 0 {
+			private = 1
+		}
+		var lat any
+		if i%3 == 0 {
+			lat = 12.5
+		}
+		day := fmt.Sprintf("2024-%02d-%02d", 1+i%12, 1+i%28)
+		_, err := database.DB.Exec(`INSERT INTO metadata
+			(collection_id, uuid, album_date, album_name, filename, mimetype, mediatype, description, keywords,
+			 faces, rating, make, model, gps_lat, captured_at, is_trashed, is_private)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			1+i%2, fmt.Sprintf("u%04d", i), day, albums[i%4], fmt.Sprintf("f%04d.jpg", i), media+"/x", media,
+			[]string{"sunny day outing", "cake and balloons", "walking dogs", ""}[i%4],
+			[]string{"family", "friends", "kids"}[i%3], []string{"alice", "bob", ""}[i%3],
+			i%6, makes[i%3], makes[i%3]+" X", lat,
+			fmt.Sprintf("%s %02d:%02d:00", day, i%24, i%60), trashed, private)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// itemsOf returns the uuid and capture time of every item in a search result.
+func itemsOf(t *testing.T, res interface{}) (ids []string, times []int64) {
+	t.Helper()
+	add := func(raw json.RawMessage) {
+		var it struct {
+			Data struct {
+				ID string `json:"id"`
+				T  int64  `json:"t"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &it); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, it.Data.ID)
+		times = append(times, it.Data.T)
+	}
+	switch r := res.(type) {
+	case []FlatResult:
+		for _, x := range r {
+			add(x.Item)
+		}
+	case []DayGroup:
+		for _, g := range r {
+			for _, x := range g.Items {
+				add(x)
+			}
+		}
+	default:
+		t.Fatalf("unexpected result type %T", res)
+	}
+	return
+}
+
+// TestRunSearch_Random checks, for many kinds of filter, in both the flat and
+// the day-grouped query, that "random:N" returns exactly min(N, matches) items,
+// all of which the same search without random would return, and that the picked
+// set changes between runs.
+func TestRunSearch_Random(t *testing.T) {
+	openTestDB(t)
+	one := int64(1)
+
+	cases := []struct {
+		name   string
+		col    *int64
+		search string // without the random: term
+		n      int
+		dr     *DateRange
+	}{
+		{"porter album", nil, `album:trip`, 20, nil},
+		{"porter stemmed (walking~walk)", nil, `desc:walk`, 15, nil},
+		{"rating", nil, `rating:5`, 10, nil},
+		{"unicode type+camera", nil, `type:video camera:canon`, 8, nil},
+		{"un-prefixed term", nil, `birthday`, 25, nil},
+		{"logical or", nil, `album:trip rating:5 l:or`, 30, nil},
+		{"raw", nil, `raw:"gps_lat is not null"`, 40, nil},
+		{"raw with another filter", nil, `album:beach raw:"gps_lat is not null"`, 12, nil},
+		{"explicit private", nil, `private:true`, 5, nil},
+		{"quoted multi-word", nil, `album:"birthday party" people:alice`, 9, nil},
+		{"collection", &one, `type:image`, 50, nil},
+		{"date range", nil, `rating:3`, 10, &DateRange{AfterDate: "2024-03-01", UntilDate: "2024-09-30"}},
+		{"no other filter", nil, ``, 100, nil},
+		{"N above matches", nil, `album:trip rating:4`, 5000, nil},
+		{"no matches", nil, `album:nonexistentxyz`, 10, nil},
+	}
+
+	for _, c := range cases {
+		for _, grouped := range []bool{false, true} {
+			name := fmt.Sprintf("%s/grouped=%v", c.name, grouped)
+
+			base, err := RunSearch(c.col, c.search, false, grouped, "asc", c.dr)
+			if err != nil {
+				t.Fatalf("%s: baseline: %v", name, err)
+			}
+			baseIDs, _ := itemsOf(t, base)
+			baseSet := map[string]bool{}
+			for _, id := range baseIDs {
+				baseSet[id] = true
+			}
+
+			search := fmt.Sprintf("%s random:%d", c.search, c.n)
+			res, err := RunSearch(c.col, search, false, grouped, "asc", c.dr)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			ids, times := itemsOf(t, res)
+
+			want := c.n
+			if len(baseIDs) < want {
+				want = len(baseIDs)
+			}
+			if len(ids) != want {
+				t.Errorf("%s: got %d items, want %d (matches %d)", name, len(ids), want, len(baseIDs))
+			}
+			for _, id := range ids {
+				if !baseSet[id] {
+					t.Errorf("%s: %s is not in the plain search's results", name, id)
+				}
+			}
+			if !grouped && !sort.SliceIsSorted(times, func(i, j int) bool { return times[i] < times[j] }) {
+				t.Errorf("%s: flat results not in the requested ASC order", name)
+			}
+
+			// With plenty of matches left over, a second run picks a different set.
+			if len(baseIDs) > c.n*2 {
+				res2, err := RunSearch(c.col, search, false, grouped, "asc", c.dr)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ids2, _ := itemsOf(t, res2)
+				if sameSet(ids, ids2) {
+					t.Errorf("%s: two runs returned the identical set", name)
+				}
+			}
+		}
+	}
+}
+
+// "random:" alone (no number) uses the default count, which is above the 400
+// items here, so it returns every visible item: the same set as the search
+// without it, which never includes trashed or private items.
+func TestRunSearch_RandomAloneExcludesTrashedAndPrivate(t *testing.T) {
+	openTestDB(t)
+
+	res, err := RunSearch(nil, "random:", false, false, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, _ := itemsOf(t, res)
+
+	plain, err := RunSearch(nil, "", false, false, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainIDs, _ := itemsOf(t, plain)
+
+	if !sameSet(ids, plainIDs) {
+		t.Errorf("random: returned %d items, plain search %d; want the same set", len(ids), len(plainIDs))
+	}
+	if len(ids) >= 400 {
+		t.Errorf("got %d items: trashed or private ones were not excluded", len(ids))
+	}
+}
+
+// A random: search can still be sorted by the caller: orders other than ASC work.
+func TestRunSearch_RandomKeepsRequestedOrder(t *testing.T) {
+	openTestDB(t)
+	res, err := RunSearch(nil, "rating:2 random:30", false, false, "desc", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, times := itemsOf(t, res)
+	if len(times) != 30 || !sort.SliceIsSorted(times, func(i, j int) bool { return times[i] > times[j] }) {
+		t.Errorf("got %d items, sorted DESC = %v", len(times),
+			sort.SliceIsSorted(times, func(i, j int) bool { return times[i] > times[j] }))
+	}
+}
+
+func sameSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	x, y := append([]string{}, a...), append([]string{}, b...)
+	sort.Strings(x)
+	sort.Strings(y)
+	for i := range x {
+		if x[i] != y[i] {
+			return false
+		}
+	}
+	return true
+}

@@ -80,9 +80,12 @@ func RunSearch(collectionID *int64, searchStr string, trashed bool, groupByDay b
 		filters = append(filters, fmt.Sprintf("collection_id = %d", *collectionID))
 	}
 
-	// Parse search string into FTS/SQL conditions
+	// Parse search string into FTS/SQL conditions. randomN > 0 means the search
+	// asked for "random:N" (see BuildFilter).
+	randomN := 0
 	if searchStr != "" {
-		parsedCondition := BuildFilter(searchStr)
+		var parsedCondition string
+		parsedCondition, randomN = BuildFilter(searchStr)
 		if parsedCondition != "" {
 			filters = append(filters, parsedCondition)
 		}
@@ -102,18 +105,40 @@ func RunSearch(collectionID *int64, searchStr string, trashed bool, groupByDay b
 
 	whereClause := strings.Join(filters, " AND ")
 
+	// Rows the main query reads. Normally that is every row matching the
+	// filters. With random:N, a "picked" CTE first selects N random row ids
+	// from the matches (the filters appear only there), and the main query
+	// reads just those rows, so its ordering/grouping is unaffected and the
+	// item JSON is built for N rows only, not for every match.
+	mainWhere := whereClause + " AND mediatype IN ('image', 'video')"
+	picked := ""
+	if randomN > 0 {
+		picked = fmt.Sprintf(`picked AS (
+				SELECT rowid AS rid
+				FROM metadata
+				WHERE %s
+				AND mediatype IN ('image', 'video')
+				ORDER BY random()
+				LIMIT %d
+			)`, whereClause, randomN)
+		mainWhere = "rowid IN (SELECT rid FROM picked)"
+	}
+
 	var sqlQuery string
 	if groupByDay {
 		// Day grouping: items within a day ordered by captured_at DESC,
 		// album_name ASC, filename ASC as tiebreakers.
+		withClause := "WITH"
+		if picked != "" {
+			withClause = "WITH " + picked + ","
+		}
 		sqlQuery = fmt.Sprintf(`
-			WITH t AS (
+			%s t AS (
 				SELECT
 					album_date AS day,
 					%s AS item
 				FROM metadata
 				WHERE %s
-				AND mediatype IN ('image', 'video')
 				ORDER BY album_date DESC,
 						 coalesce(unixepoch(captured_at), 0) DESC,
 						 album_name ASC, filename ASC
@@ -122,15 +147,19 @@ func RunSearch(collectionID *int64, searchStr string, trashed bool, groupByDay b
 			FROM t
 			GROUP BY day
 			ORDER BY day DESC
-		`, itemSelect, whereClause)
+		`, withClause, itemSelect, mainWhere)
 	} else {
+		withClause := ""
+		if picked != "" {
+			withClause = "WITH " + picked
+		}
 		sqlQuery = fmt.Sprintf(`
+			%s
 			SELECT album_name, %s AS item
 			FROM metadata
 			WHERE %s
-			AND mediatype IN ('image', 'video')
 			%s
-		`, itemSelect, whereClause, orderByClause(orderBy))
+		`, withClause, itemSelect, mainWhere, orderByClause(orderBy))
 	}
 
 	rows, err := database.DB.Query(sqlQuery, args...)
