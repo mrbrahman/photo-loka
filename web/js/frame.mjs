@@ -10,6 +10,8 @@ import './components/pl-item-info.js';
 import { getNextFrameItem, requestPairing, claimPairing } from './api/frame-api.mjs';
 
 const IMAGE_DISPLAY_DURATION = 7000;
+const EMPTY_PLAYLIST_RETRY = 30000;
+const EMPTY_PLAYLIST_RETRY_SHOWING = 5000;
 
 // request full screen
 // document.documentElement.requestFullscreen();
@@ -279,6 +281,17 @@ function loop(){
   
   fetchNextItem()
   .then(data => {
+    // The server answers null when the frame's playlist is empty (its search
+    // matches nothing, or it is being rebuilt). Show a notice and ask again
+    // later instead of crashing on the missing item.
+    if (!data) {
+      // Keep a photo that is already on screen and retry soon; with nothing on
+      // screen, say why and retry less often.
+      const showing = document.querySelector('pl-slide[data-visible]');
+      if (!showing) showError('No items to show yet');
+      itemTimer = setTimeout(loop, showing ? EMPTY_PLAYLIST_RETRY_SHOWING : EMPTY_PLAYLIST_RETRY);
+      return;
+    }
     // Create new slide, initially hidden
     let slide = Object.assign(document.createElement('pl-slide'), {
       albumname: data.album,

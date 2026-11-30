@@ -202,13 +202,12 @@ func UpdateFrame(frameID int64, frame *Frame) error {
 		return err
 	}
 
-	// Reset the playlist but keep the pause state and last-seen time: editing
-	// a frame must not un-pause it or forget that it is online.
+	// The playlist is replaced atomically by ReloadItemsForFrame below, so a
+	// running frame keeps getting items meanwhile. Pause state and last-seen
+	// time are kept: editing a frame must not un-pause it or forget that it is
+	// online.
 	framesMu.Lock()
-	if state, ok := frameStates[frameID]; ok {
-		state.Items = make([]interface{}, 0)
-		state.CurrIdx = -1
-	} else {
+	if _, ok := frameStates[frameID]; !ok {
 		frameStates[frameID] = &FrameState{
 			Items:   make([]interface{}, 0),
 			CurrIdx: -1,
@@ -228,6 +227,8 @@ func UpdateFrame(frameID int64, frame *Frame) error {
 			"frame_id", frameID,
 			"error", err,
 		)
+		// Do not keep playing the old query's items under the new settings.
+		clearItems(frameID)
 	}
 
 	return nil
@@ -418,9 +419,20 @@ func SetAutoPause(frameID int64, paused bool) error {
 	return nil
 }
 
+// clearItems empties the frame's playlist.
+func clearItems(frameID int64) {
+	framesMu.Lock()
+	if state, ok := frameStates[frameID]; ok {
+		state.Items = make([]interface{}, 0)
+		state.CurrIdx = -1
+	}
+	framesMu.Unlock()
+}
+
 // ReloadItemsForFrame runs the frame's search query and updates the in-memory items list.
 func ReloadItemsForFrame(frame *Frame) error {
 	if frame.SearchStr == "" {
+		clearItems(frame.FrameID)
 		return nil
 	}
 
