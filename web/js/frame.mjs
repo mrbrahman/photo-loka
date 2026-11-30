@@ -29,6 +29,15 @@ let pairingEl = null;
 let pairEvents = null;
 let retryTimer = null;
 let claiming = false;
+let fetching = false;
+
+// The only way to arm the advance timer: replaces any pending one, so two
+// timers can never run side by side (e.g. a slide that finishes loading while
+// the frame is paused, then a resume).
+function scheduleLoop(ms) {
+  clearTimeout(itemTimer);
+  itemTimer = setTimeout(loop, ms);
+}
 
 async function requestWakeLock() {
   try {
@@ -204,7 +213,7 @@ function setupSSE() {
       requestWakeLock();
       let currentSlide = document.querySelector('pl-slide[data-visible]');
       if (currentSlide?.item?.data?.type?.startsWith('image')) {
-        itemTimer = setTimeout(loop, IMAGE_DISPLAY_DURATION);
+        scheduleLoop(IMAGE_DISPLAY_DURATION);
       } else {
         loop();
       }
@@ -222,7 +231,7 @@ function setupSSE() {
         requestWakeLock();
         let currentSlide = document.querySelector('pl-slide[data-visible]');
         if (currentSlide?.item?.data?.type?.startsWith('image')) {
-          itemTimer = setTimeout(loop, IMAGE_DISPLAY_DURATION);
+          scheduleLoop(IMAGE_DISPLAY_DURATION);
         } else {
           loop();
         }
@@ -275,11 +284,15 @@ async function reconnectSSE() {
 }
 
 function loop(){
-  if (paused || mode !== 'running') return;
-  
+  if (paused || mode !== 'running' || fetching) return;
+
+  clearTimeout(itemTimer);
+  itemTimer = null;
   clearError();
-  
+
+  fetching = true;
   fetchNextItem()
+  .finally(() => { fetching = false; })
   .then(data => {
     // The server answers null when the frame's playlist is empty (its search
     // matches nothing, or it is being rebuilt). Show a notice and ask again
@@ -289,7 +302,7 @@ function loop(){
       // screen, say why and retry less often.
       const showing = document.querySelector('pl-slide[data-visible]');
       if (!showing) showError('No items to show yet');
-      itemTimer = setTimeout(loop, showing ? EMPTY_PLAYLIST_RETRY_SHOWING : EMPTY_PLAYLIST_RETRY);
+      scheduleLoop(showing ? EMPTY_PLAYLIST_RETRY_SHOWING : EMPTY_PLAYLIST_RETRY);
       return;
     }
     // Create new slide, initially hidden
@@ -317,7 +330,8 @@ function loop(){
 
       // For images, advance after 4 seconds
       if (data.item.data.type.startsWith('image')) {
-        itemTimer = setTimeout(loop, IMAGE_DISPLAY_DURATION);
+        // While paused, the resume handler arms the timer.
+        if (!paused) scheduleLoop(IMAGE_DISPLAY_DURATION);
       } else if (data.item.data.type.startsWith('video')) {
         // For videos, advance when video ends
         slide.addEventListener('pl-slideshow-video-ended', loop, { once: true });
@@ -360,7 +374,7 @@ document.addEventListener('visibilitychange', () => {
     if (currentSlide) {
       // For images, restart the timer
       if (currentSlide.item?.data?.type?.startsWith('image')) {
-        itemTimer = setTimeout(loop, IMAGE_DISPLAY_DURATION);
+        scheduleLoop(IMAGE_DISPLAY_DURATION);
       }
     } else {
       // No current slide, start fresh
