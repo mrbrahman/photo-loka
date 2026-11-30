@@ -165,7 +165,7 @@ Rules going forward:
 
 ## Commit message format
 
-- The user always commits manually. Do NOT run `git commit` (or `git add`/`git push`) unless explicitly asked. Prepare and describe the changes; leave the actual commit to the user.
+- Committing and pushing are never implicit. Do NOT run `git add`, `git commit` or `git push` unless the user explicitly asks in that message (they may ask for a commit, or for commit + push). A request for one does not cover the other. Otherwise, prepare and describe the changes and leave the commit to the user.
 - When asked for a commit message:
   * Start with the scope prefix indicating what changed: `web:`, `go-server:` or combined (e.g. `g-server+web:`)
   * Use `go-server:` for any change under `go-server/` (the Go backend, which is what is current). The bare `server:` prefix referred to the retired Note.js `server/` and shot no longer be used
@@ -181,6 +181,37 @@ Rules going forward:
     the prefix. This refers to the file being changed, not to whether an agent
     made the change -- code changes an agent makes still use their normal scope
     prefix (`go-server:`, `web:`, etc.)
+
+## Releasing
+
+Trigger: the user says something like "cut a release". Releases are tagged
+from `develop` (the default branch). GitHub Actions
+(`.github/workflows/release.yml`) builds the binary and attaches it to the
+release when the tag appears on GitHub.
+
+1. **Pre-flight.** Stop and report if any check fails. Never commit or push
+   the user's pending work (commit/push are never implicit).
+   - Working tree is clean.
+   - On `develop`, in sync with `origin/develop`.
+   - There are commits since the last tag (`git describe --tags --abbrev=0`).
+   - `go build ./...` and `go test ./...` pass in `go-server/`.
+2. **Version.** Propose the next one: minor bump by default, patch if the
+   commits are only fixes, ask if unsure. Wait for the user to confirm.
+3. **Release notes**, from `git log <last-tag>..HEAD`:
+   - A one or two sentence summary of the main themes.
+   - Then bullets grouped under "New", "Improved" and "Fixed".
+   - One bullet per feature, not per commit: merge commits about the same
+     feature (even across `go-server:` and `web:`) into one bullet.
+   - Reword for readability, drop scope prefixes, skip `agents:` and other
+     chore commits.
+4. **Publish.** Show the notes, then run without asking again:
+   - `gh release create vX.Y.Z --target <HEAD sha> --title vX.Y.Z --notes-file <tmpfile>`
+     (this creates the tag on GitHub, which starts the CI build)
+   - `git fetch --tags`
+5. **Watch CI** (`gh run watch`) and report the result. If it fails, report
+   it and ask; do not delete tags or releases on your own.
+
+The release exists without a binary until CI finishes.
 
 ## Database migrations
 
