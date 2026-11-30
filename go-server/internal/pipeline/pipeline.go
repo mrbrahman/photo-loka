@@ -5,7 +5,7 @@
 // pipeline concern expressed over queue names (routeDownstreams); gating is
 // delegated to gaters (resource scheduling by resourceGater, geo rate limiting
 // by the geo rate gater) so the pipeline does not know how any gate is
-// computed. See docs/pipeline-dag-design.md.
+// computed. See docs/design/indexing-pipeline.md.
 package pipeline
 
 import (

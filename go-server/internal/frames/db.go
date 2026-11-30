@@ -14,7 +14,7 @@ type Frame struct {
 	FrameName string `json:"frame_name"`
 	// CollectionID limits the playlist to one collection; nil means all of them.
 	CollectionID *int64 `json:"collection_id"`
-	// SearchStr is the playlist: a normal search string (see the README),
+	// SearchStr is the playlist: a normal search string (see docs/search.md),
 	// including "random:N" to show N random items. Required.
 	SearchStr string `json:"search_str"`
 	// DisplayOrder is "ASC" or "DESC" (by capture time) or "RANDOM"; anything

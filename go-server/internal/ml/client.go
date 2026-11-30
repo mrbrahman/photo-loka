@@ -36,7 +36,7 @@ func newAPIClient(baseURL string) *apiClient {
 		// a package var -- that captures the wrong handler and doubles the log
 		// level token. Use a lazy helper instead, e.g.
 		// `func log() *slog.Logger { return slog.Default().With("component", "ml-client") }`.
-		// See docs/logger-init-order-bug.md and frames.frLogger for the pattern.
+		// See docs/design/logger-init-order-bug.md and frames.frLogger for the pattern.
 		logger: slog.Default().With("component", "ml-client"),
 	}
 }

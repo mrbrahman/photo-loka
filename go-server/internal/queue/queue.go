@@ -154,7 +154,7 @@ func New(name string, maxConcurrency int) *Queue {
 		// Safe snapshot: New runs after main's initLogging, so this captures the
 		// tint handler. Queue is a genuine class (multiple live instances), so it
 		// stays a struct field. Only becomes unsafe if New were ever called at
-		// package-var init time (before main) -- see docs/logger-init-order-bug.md.
+		// package-var init time (before main) -- see docs/design/logger-init-order-bug.md.
 		logger: slog.Default().With("component", "queue", "queue", name),
 	}
 	go q.dispatch()

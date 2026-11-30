@@ -64,8 +64,8 @@ var notifyFn = push.NotifyAll
 // visibility filters) so the number and the click-through agree.
 func handleBatchEnded(b BatchEnded) {
 	date := b.EndedAt.Local().Format("2006-01-02")
-	// raw: is passed through to the FTS search as-is (see the README search
-	// section); date(indexed_at) is a local-date match against the stored
+	// raw: is passed through to the FTS search as-is (see
+	// docs/search.md); date(indexed_at) is a local-date match against the stored
 	// localtime indexed_at. The double quotes are part of the raw: syntax and
 	// survive JSON + the client's URL encoding intact.
 	query := fmt.Sprintf(`raw:"date(indexed_at) = '%s'"`, date)
