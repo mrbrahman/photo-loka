@@ -4,10 +4,10 @@ This document describes the touch/pointer selection gestures in the timeline
 gallery: the enlarged per-item toggle, long-press to select, and drag-select
 ("sweep") of a range of items.
 
-It is the reference for the selection code spread across `web/js/components/`:
-`pl-thumb.js` (per-item gesture), `pl-album.js` (per-album selection state),
-`pl-gallery.js` (sweep orchestration), and the styles in
-`web/js/components/styles/pl-thumb.css` and `pl-gallery.css`.
+It is the reference for the selection code spread across components:
+`pl-thumb` (per-item gesture), `pl-album` (per-album selection state),
+`pl-gallery` (sweep orchestration) and `pl-gallery-layout` (hit-testing
+geometry), plus their styles.
 
 ## Goals
 
@@ -25,7 +25,7 @@ slideshow, even mid-selection. Selection never hijacks the tap.
 
 ## 1. Enlarged toggle target
 
-`pl-thumb.css`: the selection checkbox is a hidden `<input type=checkbox>` with
+`pl-thumb` styles: the selection checkbox is a hidden `<input type=checkbox>` with
 a `<label>` whose `:before` draws the circle glyph. The label is given an
 explicit 44x44px transparent hit area anchored top-left (the standard minimum
 touch target), while the visual circle is 24px. Tapping anywhere in the 44px box
@@ -34,7 +34,7 @@ needed for this part. This applies to all viewports, not just touch.
 
 ## 2. Long-press to select
 
-`pl-thumb.js` attaches pointer listeners to the thumb `<img>`:
+`pl-thumb` attaches pointer listeners to the thumb `<img>`:
 
 - `pointerdown` records the start coordinate and starts a 500ms timer.
 - `pointermove` cancels the timer if the pointer moves more than 10px (i.e. the
@@ -75,10 +75,11 @@ Each thumb lives in its own shadow root, nested in `pl-album` and
 `pl-day-section` shadow roots, and thumbs are created/destroyed as they scroll
 in and out of view. Rather than use `elementFromPoint` (which would need to
 pierce several shadow boundaries and only sees painted elements), the gallery
-inverts the layout geometry it already stores. `#itemAtPoint(px, py)` walks all
+inverts the layout geometry it already stores. `itemAtPoint(px, py)` on
+`pl-gallery-layout` (which owns the geometry) walks all
 day-sections/albums/items and computes each item's viewport rect from
 `section.offsetTop + album.offsetTop + item.layout.offsetHeight - scrollTop`
-(the same formula `#getThumbRect` uses for the slideshow close animation),
+(the same formula `getThumbRect` uses for the slideshow close animation),
 returning the item whose rect contains the point. This works for items that are
 not currently painted, because `item.layout` exists regardless of paint state.
 
@@ -91,7 +92,7 @@ straight down from the anchor selects every item in between, including items to
 the right on intermediate rows -- so selecting a large contiguous block does not
 require zig-zagging the finger across every thumb.
 
-Implementation (`pl-gallery.js`), on arm:
+Implementation (`pl-gallery`), on arm:
 
 - Build `#sweepOrder`: a flat `[{ album, item, id }]` in gallery order.
 - Build `#sweepIndexById`: id -> index into that list.
@@ -139,7 +140,7 @@ The subtle part. On touch, Chrome decides scroll-vs-not at gesture start and
   "scroll in progress" console warning.
 
 Both are set on arm and reset on end. The anchor img also takes
-`setPointerCapture(pointerId)`. `pl-gallery.css` additionally sets
+`setPointerCapture(pointerId)`. the `pl-gallery` styles additionally sets
 `#gallery.sweeping { touch-action: none }` as a secondary ancestor guard; the
 img-level suppression is what actually does the work.
 
@@ -214,7 +215,7 @@ scroll into view. Programmatic `scrollTop` is unaffected by the sweep's
   `allPrivate` over the selection on each change. These are smooth on test data
   but unchecked on a large real collection. If the arm snapshot hitches, it can
   be made lazy/segmented; the `#selectedIds` set is also slated to become a
-  `Map<id, item>` source of truth (see the TODO in `pl-gallery.js`).
+  `Map<id, item>` source of truth (see the TODO in `pl-gallery`).
 
 ## Browser targets
 

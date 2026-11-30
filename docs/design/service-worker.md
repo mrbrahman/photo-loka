@@ -1,6 +1,6 @@
 # Service Workers - Quick Guide
 
-A reference for the service worker concepts used in Photo-Loka's PWA update mechanism (`web/sw.mjs` and `pl-app-shell.js`).
+A reference for the service worker concepts used in Photo-Loka's PWA update mechanism (`sw.mjs` and `pl-app-shell`).
 
 ## What is a Service Worker?
 
@@ -16,8 +16,14 @@ A SW has **no DOM access**. It cannot touch `document` or `window`. It communica
 
 A SW goes through these states:
 
-```
-[no SW] -> installing -> installed -> activating -> activated -> [redundant]
+```mermaid
+stateDiagram-v2
+    [*] --> installing
+    installing --> installed
+    installed --> activating
+    activating --> activated
+    activated --> redundant
+    redundant --> [*]
 ```
 
 Key events:
@@ -222,9 +228,9 @@ caches.match(req).then(cached => {
 
 ## In This Codebase
 
-- `web/sw.mjs` - the service worker. See its header comment for the update mechanism design.
-- `web/js/components/pl-app-shell.js` (`#initServiceWorker`) - page-side update detection and banner.
-- `.kiro/steering/dev-checklist.md` - rules for bumping the VERSION constant.
+- `sw.mjs` - the service worker. See its header comment for the update mechanism design.
+- `pl-app-shell` (`#initServiceWorker`) - page-side update detection and banner.
+- The VERSION bump rule is in `AGENTS.md` ("Service Worker version bump").
 
 ### Caching design and the two use cases
 
@@ -235,7 +241,7 @@ the Go binary; on dev builds it is served from `../web`. `/api/*` (API, media,
 SSE) is never cached and always goes to the network.
 
 The single invariant that makes this work: **every change under `web/` bumps
-`VERSION` in `sw.mjs`** (see `dev-checklist.md`). Because the cache name is
+`VERSION` in `sw.mjs`** (see `AGENTS.md`). Because the cache name is
 keyed on VERSION, a bump creates a fresh empty cache and the `activate` handler
 deletes the previous version's cache. Two use cases fall out of this:
 

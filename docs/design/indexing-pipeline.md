@@ -13,16 +13,15 @@ Related docs: the broader module map is in
 The design deliberately separates three concerns, each owned by a different
 layer so no layer knows how the others decide:
 
-1. **Queue** (`internal/queue/queue.go`) - a priority work queue with its own
+1. **Queue** (package `queue`) - a priority work queue with its own
    concurrency, pause/resume, an event stream, and a set of opaque *gates*. It
    runs `func() error` tasks and knows nothing about stages, data flow, or what
    any gate means.
 2. **Gaters** - strategies that decide *when* a queue may dispatch. Each owns
    its own condition and its own notion of "something changed," and exposes a
    uniform contract (`pipeline.Gater`). Two exist: the **resource gater**
-   (`internal/pipeline/gater.go`) and the **geo rate gater**
-   (`internal/pipeline/georate.go`).
-3. **Pipeline** (`internal/pipeline/pipeline.go`) - owns all the queues (one per
+   and the **geo rate gater**.
+3. **Pipeline** (package `pipeline`) - owns all the queues (one per
    stage), the fixed data-flow routing between them, and the set of gaters. It
    wires each gater onto the queues it governs. It has no `Stage` type and does
    not know how any gate is computed.
@@ -30,7 +29,7 @@ layer so no layer knows how the others decide:
 Two orthogonal concerns run through these layers:
 
 - **Data flow** - how an item moves from stage to stage. Fixed, hardcoded in Go
-  (`routeDownstreams` in `internal/pipeline/enqueue.go`). It defines what the
+  (`routeDownstreams` in package `pipeline`). It defines what the
   pipeline *is*.
 - **Resource scheduling** - which stages may run at the same time, so contended
   resources (CPU, GPU, a rate-limited API) are not oversubscribed. Tunable per
@@ -40,10 +39,10 @@ Two orthogonal concerns run through these layers:
 
 Each stage is one entry in the pipeline's queue master list: a named
 `queue.Queue` plus a work function and a system-level enable flag. The internal
-record is `node` (`internal/pipeline/stage.go`); it carries no routing or gating
+record is `node`; it carries no routing or gating
 state - routing is a pipeline concern and gating belongs to the gaters.
 
-The fixed stages (names in `internal/pipeline/pipeline.go`):
+The fixed stages (names are defined in package `pipeline`):
 
 | Stage | Work | Notes |
 |-------|------|-------|
@@ -58,7 +57,7 @@ The fixed stages (names in `internal/pipeline/pipeline.go`):
 | `image-encoding` | CLIP embedding | ML; needs the image buffer |
 | `video-compression` | ffmpeg webm | video only |
 
-The stage work functions live in `internal/pipeline/stages_impl.go`; each has
+The stage work functions live in package `pipeline`; each has
 the shape `func(uuid string, hint *StageHint) error` and is standalone-callable
 (given a bare uuid it self-hydrates from the DB/disk), so a single stage can be
 re-run outside the orchestrated flow via `EnqueueStage`.
@@ -68,31 +67,30 @@ re-run outside the orchestrated flow via `EnqueueStage`.
 Every item enters at `bring-to-collection` and flows through a fixed graph. A
 stage enqueues its successor(s) when it finishes; each edge is single-
 predecessor (no stage waits on multiple predecessors for the same item, so there
-is no fan-in join to track). Routing is implemented in `routeDownstreams`
-(`internal/pipeline/enqueue.go`), which filters the candidate successors per
-item.
+is no fan-in join to track). Routing is implemented in `routeDownstreams`,
+which filters the candidate successors per item.
 
 ```mermaid
 flowchart LR
-    A["bring-to-collection<br><i>(exiftool)</i>"] --> B{Is it video?}
-    A -- "has GPS" --> H["geo-cache<br><i>(DB cache)</i>"]
+    A["bring-to-collection<br>(exiftool)"] --> B{"Is it video?"}
+    A -- "has GPS" --> H["geo-cache<br>(DB cache)"]
 
-    H -- "US cache miss" --> H2["geo-lookup-addr<br><i>(geonames)</i>"]
-    H2 -- "empty placename" --> H3["geo-city-cache<br><i>(postal cache)</i>"]
-    H3 -- "postal cache miss" --> H4["geo-lookup-city<br><i>(geonames)</i>"]
+    H -- "US cache miss" --> H2["geo-lookup-addr<br>(geonames)"]
+    H2 -- "empty placename" --> H3["geo-city-cache<br>(postal cache)"]
+    H3 -- "postal cache miss" --> H4["geo-lookup-city<br>(geonames)"]
 
-    B -- Yes --> C["generate-video-thumbnail<br><i>(ffmpeg)</i>"]
+    B -- Yes --> C["generate-video-thumbnail<br>(ffmpeg)"]
     C --> D
-    B -- Yes --> G["video-compression<br><i>(ffmpeg)</i>"]
-    B -- No --> D["generate-image-thumbnails<br><i>(libvips)</i>"]
+    B -- Yes --> G["video-compression<br>(ffmpeg)"]
+    B -- No --> D["generate-image-thumbnails<br>(libvips)"]
 
-    D --> E["face-recognition<br><i>(insightface)</i>"]
-    D --> F["image-encoding<br><i>(clip)</i>"]
+    D --> E["face-recognition<br>(insightface)"]
+    D --> F["image-encoding<br>(clip)"]
 ```
 
 Routing is **output-driven**: a stage sets fields on the item/hint and the
 router reads them, exactly as the media-type branch reads `Mediatype`/`hasGPS`.
-The signals live on `PipelineItem` / `StageHint` (`internal/pipeline/item.go`);
+The signals live on `PipelineItem` / `StageHint`;
 the hint carries a stage's outputs forward, and `absorb` pulls them back onto
 the item so the router (and downstream stages) see them.
 
@@ -117,14 +115,14 @@ Routing rules:
     API stage makes **exactly one** geonames call per dispatch - a reserved
     budget unit is never spent on a cache hit. A cache hit / non-US / no-GPS item
     never calls the API. The geo *work* (cache + geonames) is the pure `geo`
-    package (`internal/geo/finalizer.go`); the pipeline stages orchestrate it.
+    package; the pipeline stages orchestrate it.
 - `generate-image-thumbnails` feeds both ML stages, `face-recognition` and
   `image-encoding`, each of which consumes the thumbnail's in-memory buffer.
 
 ## Gaters
 
 A **gater** decides, moment to moment, whether a queue may dispatch. It
-implements `pipeline.Gater` (`internal/pipeline/gater.go`):
+implements `pipeline.Gater`:
 
 - `GateName()` - the gate's label on the queue (also the UI block reason).
 - `Governs()` - which queues it gates.
@@ -133,7 +131,7 @@ implements `pipeline.Gater` (`internal/pipeline/gater.go`):
   kicking (re-evaluating a queue when its condition may have changed).
 
 The pipeline iterates its gaters and, for each governed queue, registers a gate
-with the queue (`wireGates` in `pipeline.go`). The queue stays neutral: it holds
+with the queue (`wireGates`). The queue stays neutral: it holds
 `{name, isOpen, reserve}` gates and, at dispatch, requires every gate open
 (short-circuit; the first closed gate is the block reason). Pause and gating are
 independent - a queue can be admin-paused and/or gate-blocked, and both must be
@@ -162,7 +160,7 @@ does not separately recompute "is this stage gated" for the UI.
 
 ### Resource gater
 
-`resourceGater` (`internal/pipeline/gater.go`) implements resource scheduling: a
+`resourceGater` implements resource scheduling: a
 governed queue must not start a task while any of its gating upstreams is
 **busy**. It owns the gate graph (`gatedBy`: queue name -> gating upstream names)
 and a busy lookup over the pipeline's queues.
@@ -202,7 +200,7 @@ trickle starvation ever appears.
 
 ### Geo rate gater
 
-`geoRateGater` (`internal/pipeline/georate.go`) implements geonames rate
+`geoRateGater` implements geonames rate
 limiting. It is fully self-contained and symmetric with the resource gater: it
 owns its condition (the geonames request budget - hourly/daily counters plus
 their persisted state file under `DATA_DIR`), decides *when* to kick (an
@@ -219,7 +217,7 @@ The rate gate is a **consuming** gate - it both admits and consumes:
   commit point** - after a concurrency slot is secured and the final pause/stop
   check passes, right before the task launches - so it fires exactly once per
   task that runs, never on a speculative `isOpen` check. See the commit-point
-  logic in `drainQueue` (`internal/queue/queue.go`) and `RegisterConsumingGate`.
+  logic in `drainQueue` (package `queue`) and `RegisterConsumingGate`.
 
 Because each API stage makes exactly one call per dispatch (the `*-cache` stages
 absorb hits) and the consume is atomic, the shared budget across the two API
@@ -241,7 +239,7 @@ keeps the queue simple).
 Only the **tunable** parts are config: per-stage concurrency, a per-stage enable
 flag, and the resource-gating graph. Data flow is not configurable. The config
 is a JSON blob persisted in `runtime_config` under `pipelineConfig`, parsed and
-validated in `internal/pipeline/config.go`.
+validated in package `pipeline`.
 
 ```json
 {
@@ -266,16 +264,15 @@ validated in `internal/pipeline/config.go`.
 - The geonames **rate** gate is NOT part of this config - it is geo-owned and its
   condition is the geonames budget, not an editable edge. It surfaces only as a
   stage's block reason.
-- Validation (`config.go`): every fixed stage appears exactly once; no unknown
+- Validation: every fixed stage appears exactly once; no unknown
   stages; structural stages (entry + thumbnail stages) cannot be disabled; every
   `gatedBy` name is a known stage; and the gate graph is acyclic (a cycle would
   deadlock, each stage waiting for the other to drain).
-- Config is applied live without a restart (`Apply` in `pipeline.go`): enable
+- Config is applied live without a restart (`Apply`): enable
   flags, concurrency, and the gate graph are updated in place, gaters re-attach,
   and every queue is kicked. Invalid config is rejected atomically (the running
   pipeline is left unchanged). The seed/migration is
-  `internal/database/migrations/015-geo-stage-split.sql` (and the base
-  `014-pipeline-config.sql`).
+  the geo-stage-split database migration (on top of the base pipeline-config one).
 
 ### Example gate graphs by hardware
 
@@ -328,7 +325,7 @@ flowchart LR
 
 ## Runtime control and status
 
-Per-stage admin endpoints (`internal/pipeline/handler.go`, mounted under
+Per-stage admin endpoints (in package `pipeline`, mounted under
 `/api/admin`):
 
 ```
@@ -359,7 +356,7 @@ Two independent consumers subscribe to that same stream:
 - **The pipeline orchestrator** - the resource gater's drained-kick watches each
   gating upstream's events for the busy->drained edge (this is its kicking
   mechanism; see the resource gater above).
-- **The SSE broadcaster** (`internal/pipeline/sse.go`) - forwards per-stage
+- **The SSE broadcaster** (package `pipeline`) - forwards per-stage
   snapshots to the browser over `GET /api/admin/pipeline/events`. Because the
   queue carries a full snapshot in every event, the broadcaster adds only the
   pipeline-level overlay the queue cannot know (the stage `enabled` flag and
@@ -378,21 +375,11 @@ Properties that fall out of this design:
   browser sends automatically on same-origin requests (the same fallback used
   for media), and `AdminMiddleware` reads the role it sets.
 
-For the SSE mechanics and the client wiring, see `internal/pipeline/sse.go` and
-the Indexer component (`web/js/components/pl-admin-indexer.js`).
+For the SSE mechanics and the client wiring, see the SSE broadcaster in package
+`pipeline` and the `pl-admin-indexer` component.
 
-## Code map
+## Where the code lives
 
-| Concern | File |
-|---------|------|
-| Queue (gates, events, dispatch, reserve-at-commit) | `internal/queue/queue.go` |
-| Gater contract + resource gater | `internal/pipeline/gater.go` |
-| Geo rate gater (budget, timer, Reserve) | `internal/pipeline/georate.go` |
-| Pipeline: nodes, wiring, Apply | `internal/pipeline/pipeline.go` |
-| Data-flow routing | `internal/pipeline/enqueue.go` |
-| Item / hint (routing signals) | `internal/pipeline/item.go` |
-| Stage work functions | `internal/pipeline/stages_impl.go` |
-| Config parse/validate | `internal/pipeline/config.go` |
-| Admin + SSE handlers | `internal/pipeline/handler.go`, `internal/pipeline/sse.go` |
-| Geo work (pure cache + geonames) | `internal/geo/finalizer.go` |
-| Config seed/migration | `internal/database/migrations/014-pipeline-config.sql`, `015-geo-stage-split.sql` |
+The queue is package `queue`. The pipeline, gaters, routing, stage work, config
+and the admin/SSE handlers are package `pipeline`. The geonames and cache work
+is package `geo`.

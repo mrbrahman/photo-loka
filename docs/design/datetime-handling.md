@@ -1,11 +1,8 @@
-# Date/Time Handling: Node (exiftool-vendored) vs Go (go-exiftool)
+# Date/Time Handling
 
-This document explains how capture date/time and timezone are derived from media
-metadata, what the Node.js server got "for free" from `exiftool-vendored`, why
-the Go port needed explicit code to match it, and the design chosen in Go.
-
-It is the reference for the `internal/utils/exifdate.go` helper and the
-date/time logic in `internal/media/exif.go`.
+How capture date/time and timezone are derived from media metadata, and why
+videos need explicit handling. It is the reference for the `exifdate` helper in
+package `utils` and the date logic in package `media`.
 
 ## Why this is needed
 
@@ -31,25 +28,14 @@ day/album and show the correct local capture time, we must:
 
 Neither step is done by exiftool automatically (see
 [What exiftool does and does NOT do](#what-exiftool-the-tool-does-and-does-not-do)),
-so the application has to handle it. The rest of this document covers how the
-Node server got some of this "for free" from its library, and how the Go port
-implements it explicitly.
+so the application has to handle it.
 
-## The two wrapper libraries are not equivalent
+## The exiftool wrapper is thin
 
-Both servers shell out to the same external `exiftool`, but through very
-different wrappers:
-
-- **Node: `exiftool-vendored`** parses each date tag into a rich `ExifDateTime`
-  object with structured fields (`year`, `month`, ..., `tzoffsetMinutes`,
-  `zoneName`, `rawValue`) and renders ISO-8601 via `toString()`. It also applies
-  several *policies* on top of raw exiftool output (see below).
-- **Go: `barasher/go-exiftool`** is a thin wrapper. It returns tags as raw
-  strings in a `map[string]interface{}` (`GetString`, `GetInt`, ...). It has no
-  date type, no timezone resolution, and no policies.
-
-So behaviors that "just worked" in Node because the library did them must be
-implemented explicitly in Go.
+The server uses `barasher/go-exiftool`, a thin wrapper over a persistent
+exiftool process. It returns tags as raw strings. It has no date type, no
+timezone resolution and no policies, so all date parsing, UTC handling and zone
+conversion is done in our own code.
 
 ## exiftool's raw date formats (what go-exiftool hands us)
 
@@ -67,23 +53,6 @@ datetimes as-is:
 `SubSec*` composites are exiftool combining the base EXIF date with
 `OffsetTimeOriginal` or a GPS-derived offset. Videos typically have **no**
 `SubSec*` composite.
-
-## What Node got "for free" from exiftool-vendored
-
-### 1. Structured components and ISO rendering
-
-`ExifDateTime` exposes `.year/.month/.day/.hour/...` and `.tzoffsetMinutes`
-directly, so Node builds `capture_date`, `capture_time`, `capture_tz_offset`
-from object fields with no string parsing, and `captured_at`/`exif_*_ref` via
-`toString()` (ISO-8601 with subseconds + offset).
-
-### 2. Videos default to UTC (`defaultVideosToUTC`)
-
-QuickTime/MP4 `CreateDate` is stored in UTC by device convention but reported
-without an offset. `exiftool-vendored` sets a default that interprets naive
-video timestamps as UTC, and -- when a real zone can be resolved -- expresses the
-instant in that zone. This behavior was requested and added via
-[exiftool-vendored issue #113](https://github.com/photostructure/exiftool-vendored.js/issues/113).
 
 ## What exiftool (the tool) does and does NOT do
 
@@ -113,16 +82,14 @@ Quotes from the exiftool author's forum:
 > zone..."
 
 **Conclusion:** the "video -> capture-local time" behavior is *not* something
-exiftool provides in a single pass. `exiftool-vendored` implements it in the
-library (read `GeolocationTimeZone`, then construct the date in that zone). The
-Go port must do the same.
+exiftool provides in a single pass. We read `GeolocationTimeZone` and construct
+the date in that zone ourselves.
 
-## Go design
+## Design
 
-### The `exifdate` helper (`internal/utils/exifdate.go`)
+### The `exifdate` helper (package `utils`)
 
-A minimal, dependency-free stand-in for `ExifDateTime`. It is NOT a full port --
-it does not re-implement timezone rules (that is delegated to Go's stdlib `time`
+A minimal, dependency-free date type for exiftool values. It does not re-implement timezone rules (that is delegated to Go's stdlib `time`
 and the OS tzdata) or GPS-to-zone lookup (that stays in exiftool).
 
 ```go
@@ -142,31 +109,25 @@ ParseExifDate(s string) (ExifDateTime, bool)   // one parser for all exiftool fo
 (d) DateString()/TimeString()/TzOffsetString()
 ```
 
-This one helper replaced several ad-hoc parsers that existed before
-(`exifDateToISO`, `parseCaptureDateTime`, `parseTzOffset`,
-`parseDateToCaptureDateTime`, `normalizeExifDateToSQLite`) and is now used for
-**every** date field: `captured_at`, `capture_*`, `exif_*_ref`,
+This one helper is used for **every** date field: `captured_at`, `capture_*`, `exif_*_ref`,
 `file_modified_at`/`trashed_at`, and mtime parsing for change detection.
 
 **UTC rendering:** `ToISO()` renders a zero offset as `Z` (e.g.
-`2026-09-03T11:10:23Z`), matching exiftool-vendored's ISO output; non-zero
+`2026-09-03T11:10:23Z`); non-zero
 offsets use `+HH:MM`/`-HH:MM`. The separate `capture_tz_offset` column is
-rendered via `TzOffsetString()` and intentionally stays `+00:00` for UTC (also
-matching Node, where `captured_at` uses `Z` but `capture_tz_offset` is `+00:00`).
+rendered via `TzOffsetString()` and intentionally stays `+00:00` for UTC.
 
-### Field derivation (`internal/media/exif.go`)
+### Field derivation (package `media`)
 
 1. **`captured_at` / `CaptureDateTime`**: prefer `Composite:SubSecDateTimeOriginal`
    -> `SubSecCreateDate` (tz-aware), falling back to plain `EXIF`/`QuickTime`
    dates. Parsed via `ParseExifDate`, rendered ISO for `captured_at`.
 
 2. **`exif_datetime_original_ref` / `exif_create_date_ref`**: sourced from the
-   **Composite SubSec** fields (falling back to plain EXIF), rendered ISO -- so
-   they match Node's `ExifDateTime.toString()` output (subseconds + tz). Earlier
-   the Go port stored the raw plain-EXIF string here, which was the main
-   `exif_*_ref` diff vs Node.
+   **Composite SubSec** fields (falling back to plain EXIF), rendered ISO
+   (subseconds + tz).
 
-3. **Video timezone (the `defaultVideosToUTC` equivalent)** -- for
+3. **Video timezone** -- for
    `mediatype == "video"` only:
    - If the parsed capture value has **no** offset (naive), treat it as UTC
      (`AsUTC`).
@@ -189,7 +150,7 @@ The only exiftool-side alternative is a **second pass per video** with
 exiftool invocation (the persistent `stay_open` process is initialized with a
 fixed set of `-api` flags), for the same result Go's stdlib `time.In()` produces
 in-process from data we already have. So the in-code conversion is the simpler,
-faster choice and mirrors what exiftool-vendored does internally.
+faster choice.
 
 ### `album_date` and the local-timezone requirement
 
@@ -199,21 +160,13 @@ faster choice and mirrors what exiftool-vendored does internally.
 - **GPS video** -> wall-clock is the capture-local time -> `album_date` is the
   local date (verified with a Bengaluru video: UTC `16:25` -> IST `21:55+05:30`,
   and a US video: UTC `12:14` -> EDT `08:14-04:00`).
-- **No-GPS video** -> no zone knowable -> UTC wall-clock is used (matches Node;
-  assuming the server's local zone would be wrong for travel videos).
+- **No-GPS video** -> no zone knowable -> UTC wall-clock is used, because assuming the
+  server's local zone would be wrong for travel videos.
 - Cross-midnight correctness is covered by unit tests (UTC `02:00` on the 3rd ->
   local `22:00` on the 2nd in EDT).
 
-## Known remaining datetime differences (cosmetic)
+## Tests
 
-- **`file_modified_at`**: Node stores UTC ISO-8601 with `Z`; Go stores the raw
-  exiftool local+tz string. Same instant, different representation.
-
-## Verification
-
-Datetime behavior was verified by indexing the same media in isolated Node and
-Go environments and diffing the `metadata` tables keyed on filename. Video
-timezone handling was verified against real device videos (no-GPS, US GPS, and
-India GPS) with full Node/Go parity on `captured_at`, `capture_*`, and
-`album_date`. See `internal/utils/exifdate_test.go` for the timezone-conversion
-unit tests.
+The timezone-conversion cases (GPS and no-GPS videos, cross-midnight dates) are
+unit tests in package `utils`. Real device videos were used to check a no-GPS
+video, a US GPS video and an India GPS video.
