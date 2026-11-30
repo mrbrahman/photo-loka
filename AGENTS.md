@@ -194,10 +194,21 @@ release when the tag appears on GitHub.
    - Working tree is clean.
    - On `develop`, in sync with `origin/develop`.
    - There are commits since the last tag (`git describe --tags --abbrev=0`).
-   - `go build ./...` and `go test ./...` pass in `go-server/`.
+   - `go build` and `go test` pass in `go-server/` with the build tags that
+     `build.sh` uses: `go build -tags "fts5 sqlite_math_functions" ./...` and
+     `go test -tags "fts5 sqlite_math_functions" ./...`. Without the tags the
+     SQLite tests fail with "no such module: fts5", which is not a real failure.
+   - A release build assembles `web/` by copying files by name (see
+     `build.sh`). If files were added at the top level of `web/` since the last
+     release, check that `build.sh` copies them.
 2. **Version.** Propose the next one: minor bump by default, patch if the
    commits are only fixes, ask if unsure. Wait for the user to confirm.
 3. **Release notes**, from `git log <last-tag>..HEAD`:
+   - Strictly what a user can see or do: features, visible improvements, and
+     fixes for bugs a user could notice. Leave out everything internal: code
+     comments and documentation, refactors, tests, build, CI and dependency
+     changes (including no longer loading something from a CDN), and
+     performance work with no visible effect.
    - A one or two sentence summary of the main themes.
    - Then bullets grouped under "New", "Improved" and "Fixed".
    - One bullet per feature, not per commit: merge commits about the same
