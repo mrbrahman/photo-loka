@@ -40,6 +40,7 @@ if [ "$FORCE_EMBED" = "1" ] || git describe --tags --exact-match HEAD &>/dev/nul
     cp ../web/index.html    web/index.html
     cp ../web/frame.html    web/frame.html
     cp ../web/manifest.json web/manifest.json
+    cp ../web/frame-manifest.json web/frame-manifest.json
     cp -r ../web/assets     web/assets
 
     # Specifiers that must NOT be bundled:
