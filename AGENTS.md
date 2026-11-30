@@ -173,6 +173,10 @@ Rules going forward:
   * Follow this with a short summary (imperative mood)
   * Use the body for details if needed
   * Keep it short. Prefer single summary line; only add a brief body when it genuinely aids understanding. Avoid long, exhaustive bullet lists of every touched file -- summarize the change, not the diff
+  * Hard-wrap the body at 72 columns, as in earlier commits (check
+    `git log` if unsure). Never write the body as one long line. When
+    committing with `git commit -m`, pass the wrapped paragraph with real
+    newlines (e.g. a `$'...'` string or a second `-m` containing line breaks)
   * For changes to agentic config files (e.g. `AGENTS.md`), use `agents:` as
     the prefix. This refers to the file being changed, not to whether an agent
     made the change -- code changes an agent makes still use their normal scope
