@@ -10,6 +10,9 @@ import './components/pl-item-info.js';
 import { getNextFrameItem, requestPairing, claimPairing } from './api/frame-api.mjs';
 
 const IMAGE_DISPLAY_DURATION = 7000;
+// Length of the dissolve between slides (the fade-in, and how long the old
+// slide stays underneath before it is removed).
+const TRANSITION_MS = 1500;
 const EMPTY_PLAYLIST_RETRY = 30000;
 const EMPTY_PLAYLIST_RETRY_SHOWING = 5000;
 
@@ -394,16 +397,18 @@ function loop(){
     slide.dataset.type = data.item.data.type;
 
     slide.addEventListener('pl-slide-ready', () => {
-      // Fade out and remove old slide
+      // Dissolve: the new slide fades in on top of the old one, which stays
+      // fully opaque underneath (no dip to black) and is removed once the new
+      // slide is fully visible. Slides are stacked by the pl-slide rule in
+      // frame.html; the old one no longer counts as the current slide.
       let oldSlide = document.querySelector('pl-slide[data-visible]');
       if (oldSlide) {
-        oldSlide.style.transition = 'opacity 0.5s';
-        oldSlide.style.opacity = '0';
-        setTimeout(() => oldSlide.remove(), 500);
+        oldSlide.removeAttribute('data-visible');
+        setTimeout(() => oldSlide.remove(), TRANSITION_MS);
       }
-      // Fade in new slide
       slide.dataset.visible = 'true';
-      slide.style.transition = 'opacity 0.5s';
+      void slide.offsetWidth; // commit opacity 0 so the transition below runs
+      slide.style.transition = `opacity ${TRANSITION_MS}ms`;
       slide.style.opacity = '1';
 
       // For images, advance after 4 seconds

@@ -32,6 +32,16 @@
         margin: 0px;
         padding: 0px;
       }
+      /* Slides sit on top of each other so a new slide can fade in over the old
+         one. Without this they stack down the page and the new one is off-screen
+         until the old one is removed. The opaque background makes the whole
+         slide a layer: where a narrower photo does not reach, the old photo
+         fades to black instead of staying fully visible until it is removed. */
+      pl-slide {
+        position: fixed;
+        inset: 0;
+        background-color: black;
+      }
   </style>
 </head>
 <body>
