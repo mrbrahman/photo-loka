@@ -124,6 +124,8 @@ When approving, you either create a new frame or attach the request to an existi
 
 The frame then starts by itself. A paired frame is identified by a secret token kept in the browser (an HttpOnly cookie), not by its IP address. In Admin > Frames you can see whether each frame is online, pause or resume it, edit it, or unpair it (the device goes back to showing a pairing code and its settings are kept). Deleting a frame also unpairs it.
 
+**Fullscreen and installing as an app:** over HTTPS you can install the frame page as its own app (for example "Add to Home screen" or "Install" in Chrome on Android). The installed app opens fullscreen with no interaction. In a plain browser tab, a click, or an Enter or Space key press (a TV remote's select button counts), switches to fullscreen; leave it with Esc or Back, and the next click brings it back, so to stay out of fullscreen do not click the page. In fullscreen the mouse pointer hides after a few idle seconds. iPhone Safari has no page fullscreen, so install it from the Share menu there instead.
+
 **Keeping the screen on:** the frame page asks the browser to keep the screen awake while it is showing photos. Browsers only allow this on a secure origin (HTTPS or `localhost`). Over plain `http://<server-ip>` the request is silently ignored, so a phone or tablet may turn its screen off after its normal timeout. Either serve the app over HTTPS, or raise or disable the device's own screen timeout.
 
 Frames paired before this change (identified by IP) keep their settings but show as "Not paired": open `/frame.html` on each device and attach its request to the existing frame.

@@ -43,7 +43,7 @@
 
 // Bump this version whenever you deploy frontend changes.
 // The browser compares sw.mjs byte-for-byte; a changed VERSION triggers an update.
-const VERSION = '4.46.3';
+const VERSION = '4.48.1';
 
 const CACHE_NAME = `photo-loka-${VERSION}`;
 
@@ -181,6 +181,7 @@ function isCacheableCode(url) {
     p === '/index.html' ||
     p === '/frame.html' ||
     p === '/manifest.json' ||
+    p === '/frame-manifest.json' ||
     p.startsWith('/js/') ||
     p.startsWith('/css/') ||
     p.startsWith('/assets/')

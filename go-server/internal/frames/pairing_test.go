@@ -220,31 +220,23 @@ func TestPairing_ApprovedEventOnStream(t *testing.T) {
 	}
 }
 
+// Several frames behind one address (NAT, Cloudflare) can pair at the same
+// time; only the global cap limits pending requests.
 func TestPairing_Limits(t *testing.T) {
 	setup(t)
 
-	// A live request blocks a second one from the same address; a stale one
-	// (no stream) is replaced.
-	CreateRequest("10.0.0.5", "TV", "")
-	if _, _, _, err := CreateRequest("10.0.0.5", "TV", ""); err != nil {
-		t.Fatalf("replacing stale request: %v", err)
-	}
-	if n := len(ListRequests()); n != 1 {
-		t.Fatalf("pending after replace = %d, want 1", n)
-	}
-	_, _, detach, _ := AttachStream(ListRequests()[0].ID)
-	defer detach()
-	if _, _, _, err := CreateRequest("10.0.0.5", "TV", ""); err != ErrIPPending {
-		t.Errorf("err = %v, want ErrIPPending", err)
-	}
-
-	// Global cap.
-	for i := 0; len(ListRequests()) < maxPending; i++ {
-		if _, _, _, err := CreateRequest("10.1.0."+string(rune('a'+i)), "x", ""); err != nil {
-			t.Fatalf("filling to cap: %v", err)
+	for i := 0; i < maxPending; i++ {
+		req, _, _, err := CreateRequest("203.0.113.7", "TV", "")
+		if err != nil {
+			t.Fatalf("request %d from the same address: %v", i+1, err)
 		}
+		_, _, detach, _ := AttachStream(req.ID)
+		defer detach()
 	}
-	if _, _, _, err := CreateRequest("10.2.0.1", "x", ""); err != ErrTooManyRequests {
+	if n := len(ListRequests()); n != maxPending {
+		t.Fatalf("pending = %d, want %d", n, maxPending)
+	}
+	if _, _, _, err := CreateRequest("203.0.113.8", "TV", ""); err != ErrTooManyRequests {
 		t.Errorf("err = %v, want ErrTooManyRequests", err)
 	}
 }

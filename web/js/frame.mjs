@@ -13,8 +13,81 @@ const IMAGE_DISPLAY_DURATION = 7000;
 const EMPTY_PLAYLIST_RETRY = 30000;
 const EMPTY_PLAYLIST_RETRY_SHOWING = 5000;
 
-// request full screen
-// document.documentElement.requestFullscreen();
+// Register the app's service worker (same registration the main app makes) so
+// the frame can be installed as an app (see frame-manifest.json). Installed,
+// it opens fullscreen with no gesture. The worker is not needed to run.
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.mjs').catch(err => {
+    console.warn('Service worker registration failed', err);
+  });
+}
+
+// Fullscreen in a browser tab needs a user gesture, so a click or an Enter or
+// Space key press (a TV remote's select button sends Enter) requests it. This
+// also brings the page back into fullscreen after leaving it with Esc or Back:
+// to stay out, do not click the page. Skipped when the API is missing (iPhone
+// Safari) or when the page already runs as an installed fullscreen app.
+function setupFullscreenOnGesture() {
+  const el = document.documentElement;
+  if (!el.requestFullscreen || window.matchMedia('(display-mode: fullscreen)').matches) {
+    return;
+  }
+
+  const enter = () => {
+    if (document.fullscreenElement) return;
+    // A refused request is simply retried on the next gesture.
+    el.requestFullscreen().catch(() => {});
+  };
+
+  // click follows the events that grant user activation (mousedown, touchend),
+  // and its window is long enough to call requestFullscreen from.
+  window.addEventListener('click', enter, true);
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') enter();
+  }, true);
+}
+
+// In fullscreen (a tab, or the installed app) hide the mouse pointer after a
+// few seconds without movement, and show it again as soon as the mouse moves.
+//
+// The pointer is hidden by laying an invisible full-screen element with
+// cursor:none over the page. Setting cursor:none through a class is not enough:
+// Chrome re-evaluates the pointer only when the mouse moves or the element under
+// it changes, so a stationary pointer would stay visible until the next slide
+// replaced the element beneath it. Adding the shield changes the element under
+// the pointer, which makes the browser apply cursor:none at once, and removing
+// it brings the pointer back.
+const CURSOR_HIDE_DELAY = 3000;
+
+function setupCursorAutoHide() {
+  const shield = document.createElement('div');
+  shield.style.cssText = 'position: fixed; inset: 0; z-index: 2147483647; cursor: none;';
+  let timer = null;
+
+  const inFullscreen = () => Boolean(document.fullscreenElement) ||
+    window.matchMedia('(display-mode: fullscreen)').matches;
+
+  const arm = () => {
+    clearTimeout(timer);
+    shield.remove();
+    if (inFullscreen()) {
+      timer = setTimeout(() => document.body.appendChild(shield), CURSOR_HIDE_DELAY);
+    }
+  };
+
+  let mouseSeen = false;
+  // Only a real mouse arms it (touch screens have no pointer to hide). Browsers
+  // also fire a move without real movement, e.g. when the shield or a new slide
+  // appears under a resting pointer; that must not bring the pointer back.
+  window.addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'mouse' || (e.movementX === 0 && e.movementY === 0)) return;
+    mouseSeen = true;
+    arm();
+  });
+  document.addEventListener('fullscreenchange', () => {
+    if (mouseSeen) arm();
+  });
+}
 
 let paused = false;
 let itemTimer = null;
@@ -389,6 +462,8 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+setupFullscreenOnGesture();
+setupCursorAutoHide();
 requestWakeLock();
 start();
 

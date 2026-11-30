@@ -218,7 +218,7 @@ func pairRequestHandler(c *gin.Context) {
 	req, approved, _, err := CreateRequest(clientIP(c), c.Request.UserAgent(), existing)
 	if err != nil {
 		switch {
-		case errors.Is(err, ErrTooManyRequests), errors.Is(err, ErrIPPending):
+		case errors.Is(err, ErrTooManyRequests):
 			apiError(c, http.StatusTooManyRequests, "PAIR_BUSY", err.Error())
 		default:
 			apiError(c, http.StatusInternalServerError, "PAIR_FAILED", err.Error())

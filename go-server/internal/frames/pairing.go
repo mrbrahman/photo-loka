@@ -40,7 +40,6 @@ var (
 	ErrNotApproved     = errors.New("pairing request has not been approved")
 	ErrFrameNotFound   = errors.New("frame not found")
 	ErrTooManyRequests = errors.New("too many pending pairing requests")
-	ErrIPPending       = errors.New("a pairing request from this address is already pending")
 )
 
 // notifyAdminsFn sends the pairing notification. Package var so tests can
@@ -143,18 +142,10 @@ func CreateRequest(ip, userAgent, existingID string) (req PendingRequest, approv
 		return view, appr, false, nil
 	}
 
-	// One request per address: a stale one (no stream) is replaced, a live one
-	// blocks.
-	for id, r := range pending {
-		if r.IP == ip {
-			if r.streams > 0 {
-				pairMu.Unlock()
-				return PendingRequest{}, false, false, ErrIPPending
-			}
-			delete(pending, id)
-			pruned = true
-		}
-	}
+	// No per-address limit: behind a reverse proxy or NAT (e.g. Cloudflare)
+	// every device on a LAN shares one address, so only the global cap applies.
+	// A browser that lost its cookie leaves an orphaned request that holds a
+	// slot until it expires.
 	if len(pending) >= maxPending {
 		pairMu.Unlock()
 		if pruned {
