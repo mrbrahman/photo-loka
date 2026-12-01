@@ -6,7 +6,8 @@ when each queue may dispatch. It is a how-it-works document; it links to the
 code rather than restating it.
 
 Related docs: the broader module map is in
-[architecture.md](architecture.md).
+[architecture.md](architecture.md). For the Admin > Indexer screen from a user's
+point of view, see [Indexer](../indexer.md).
 
 ## Three layers
 

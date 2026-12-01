@@ -13,9 +13,5 @@ In the UI go to Admin > Collections and click "New Collection". Fill in:
 
 When you save the collection, choose **Save and Start Indexing** to create it
 and kick off indexing immediately (or **Save Only** to create it without
-indexing). Watch live progress on the Admin > Indexer page, which also has
-pause/resume and concurrency controls.
-
-Tip: if you notice your system resources are not fully utilized during
-indexing, increase the indexer concurrency (raise it by 1 at a time until
-resources are fully utilized).
+indexing). Watch live progress on the Admin > Indexer page. See
+[Indexer](indexer.md) for pause/resume, concurrency and resource gates.

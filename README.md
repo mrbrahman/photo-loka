@@ -40,7 +40,7 @@ The photo collection is a common space, open to everyone in the household by def
 - Support for new files: 
     * Immediate indexing - Watch one or more 'listen' folders for new files, and as new files become available, bring them into the respective collection and index them
     * Delayed indexing - Schedule a daily 'cron' to watch the setup 'intake' folders, to bring in files to the collection that are 'x' days stale
-- Indexing runs as a staged pipeline of per-stage work queues with a configurable resource-gating graph, so contended resources (CPU, GPU, the rate-limited geo API) are not oversubscribed. Tune per-stage concurrency and gates, and watch live per-stage progress with pause/resume, from the Admin > Indexer page.
+- Indexing runs as a staged pipeline of per-stage work queues with a configurable resource-gating graph, so contended resources (CPU, GPU, the rate-limited geo API) are not oversubscribed. Tune per-stage concurrency and decide which stages wait for which, which helps most for the initial indexing of a large library or a big batch of photos and videos. Watch live per-stage progress with pause/resume, from the Admin > Indexer page. See [Indexer](docs/indexer.md)
 - Upload photos and videos from the browser into a collection (also works as a PWA share target on phones)
 - Rename albums (similar to renaming folders on a File Explorer program)
 - Select files and move them to a different album
@@ -194,7 +194,8 @@ build it yourself.
   Navigate to Admin > Collections in the UI and click "New Collection". Give it a
   name, a path to an existing directory, a folder pattern and one or more intake
   paths. Choose **Save and Start Indexing** to begin, and watch progress on
-  Admin > Indexer. See [Setting up a collection](docs/collections.md) for every field.
+  Admin > Indexer ([Indexer](docs/indexer.md)). See
+  [Setting up a collection](docs/collections.md) for every field.
 
 ## User management
 
