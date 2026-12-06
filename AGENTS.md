@@ -133,6 +133,28 @@ Rules going forward:
   the "genuine class" bar above is met. If unsure whether something qualifies,
   ask.
 
+## Testing
+
+- Browser tests live in `e2e/` (Playwright; how to run them is in
+  `docs/development.md`). They test real web components in a harness page, not
+  the user's running server, and must never use the user's data or credentials.
+- After changing a web component that has tests (today: the search box,
+  `pl-search-bar` / `pl-search-terms` / `search-query.mjs`), run `npm test` in
+  `e2e/` before reporting the work as done. Fix failures, or say which fail and
+  why.
+- When adding or changing behavior of such a component, add or update tests in
+  the same change. Test what the user can do and see (typing, clicking, what
+  appears), not internals.
+- `e2e/harness/search.html` copies how `pl-app-shell` wires the search
+  components. If you change that wiring in the shell, change the harness too.
+- To check something in the real app (layout, the app shell), run a throwaway
+  server as described in `docs/development.md` ("Checking in the real app"):
+  its own `DATA_DIR` and port under `/tmp`, and a test admin made with
+  `create-user`. Never start it from `go-server/` (it would load the user's
+  `.env`), and never use the user's running server, library or account.
+- Throwaway scripts and screenshots go under `/tmp`, not in the repo.
+- Go tests are run as described under Releasing (with the SQLite build tags).
+
 ## Code style rules
 
 - **No non-ASCII characters in code** - Use only ASCII in source files (comments, strings, identifiers). Use plain dashes (`-`) instead of em-dashes, straight quotes instead of curly quotes, etc.
@@ -170,7 +192,7 @@ Rules going forward:
 
 - Committing and pushing are never implicit. Do NOT run `git add`, `git commit` or `git push` unless the user explicitly asks in that message (they may ask for a commit, or for commit + push). A request for one does not cover the other. Otherwise, prepare and describe the changes and leave the commit to the user.
 - When asked for a commit message:
-  * Start with the scope prefix indicating what changed: `web:`, `go-server:` or combined (e.g. `g-server+web:`)
+  * Start with the scope prefix indicating what changed: `web:`, `go-server:` or combined (e.g. `g-server+web:`). Tests are part of the change they test: browser tests under `e2e/` go with `web:`
   * Use `go-server:` for any change under `go-server/` (the Go backend, which is what is current). The bare `server:` prefix referred to the retired Note.js `server/` and shot no longer be used
   * After the prefix, capitalize the first word and state which component/module the change is in (e.g. `In pl-album-name,`)
   * Follow this with a short summary (imperative mood)
@@ -201,6 +223,7 @@ release when the tag appears on GitHub.
      `build.sh` uses: `go build -tags "fts5 sqlite_math_functions" ./...` and
      `go test -tags "fts5 sqlite_math_functions" ./...`. Without the tags the
      SQLite tests fail with "no such module: fts5", which is not a real failure.
+   - The browser tests pass: `npm test` in `e2e/`.
    - A release build assembles `web/` by copying files by name (see
      `build.sh`). If files were added at the top level of `web/` since the last
      release, check that `build.sh` copies them.
