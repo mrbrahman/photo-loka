@@ -1,0 +1,134 @@
+:host {
+  display: none;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  /* No top padding: the header already leaves 10px under the search box. */
+  padding: 0 12px 8px;
+  background-color: var(--bg-page);
+  border-bottom: 1px solid var(--border-secondary);
+}
+
+:host([has-terms]) {
+  display: block;
+}
+
+#row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+sl-tag {
+  cursor: pointer;
+}
+
+/* Quiet outlined pill. Only a problem term gets colour. */
+sl-tag::part(base) {
+  height: 28px;
+  padding: 0 4px 0 10px;
+  font-size: 0.8rem;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-input);
+  color: var(--text-primary);
+}
+
+sl-tag[variant="danger"]::part(base) {
+  background-color: transparent;
+  border-color: var(--status-error);
+  color: var(--status-error);
+}
+
+sl-tag sl-icon {
+  margin-right: 4px;
+  color: var(--text-icon);
+  vertical-align: -0.15em;
+}
+
+sl-tag[variant="danger"] sl-icon {
+  color: inherit;
+}
+
+.k {
+  color: var(--text-secondary);
+}
+
+.k::after {
+  content: ':';
+}
+
+/* AND / OR segmented switch */
+.logic {
+  display: inline-flex;
+  border: 1px solid var(--border-input);
+  border-radius: 14px;
+  overflow: hidden;
+  height: 28px;
+  margin-left: 4px;
+}
+
+.logic button {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0 12px;
+  cursor: pointer;
+}
+
+.logic button.on {
+  background: var(--sidebar-active-bg);
+  color: var(--sidebar-active-text);
+}
+
+#clear-all {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.8rem;
+  padding: 6px 8px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.msg {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: 0.75rem;
+  color: var(--status-error);
+}
+
+/* --- Inline: chips inside the search box (the bar scrolls them) --- */
+
+:host([inline]) {
+  flex: 0 0 auto;
+  padding: 0;
+  background: none;
+  border: none;
+}
+
+:host([inline][has-terms]) {
+  display: flex;
+  align-items: center;
+}
+
+:host([inline]) #row {
+  flex-wrap: nowrap;
+  flex: 0 0 auto;
+  gap: 6px;
+}
+
+:host([inline]) sl-tag {
+  flex: 0 0 auto;
+}
+
+:host([inline]) sl-tag::part(base) {
+  height: 26px;
+  padding: 0 2px 0 8px;
+  font-size: 0.75rem;
+}

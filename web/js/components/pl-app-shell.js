@@ -49,7 +49,7 @@ class PlAppShell extends HTMLElement {
             <span class="brand-name">Photo-</span><span class="brand-accent">Loka</span>
           </a>
 
-          <input class="nav-item" id="nav-search-box" type="search" placeholder="Search your memories..."/>
+          <pl-search-bar id="nav-search-box"></pl-search-bar>
 
           <sl-button class="nav-item" id="nav-upload-btn" variant="text" size="medium">
             <sl-icon slot="prefix" name="cloud-upload"></sl-icon>
@@ -83,6 +83,8 @@ class PlAppShell extends HTMLElement {
             </sl-menu>
           </sl-dropdown>
         </nav>
+
+        <pl-search-terms id="search-terms"></pl-search-terms>
 
         <div id="content-area">
           <nav id="sidebar">
@@ -322,15 +324,31 @@ class PlAppShell extends HTMLElement {
       router.navigate('/app/upload');
     });
 
-    // Search
-    const searchBox = this.shadowRoot.getElementById('nav-search-box');
-    searchBox.addEventListener('keyup', (e) => {
-      if (e.key === 'Enter') {
-        const searchText = searchBox.value.trim();
-        if (searchText) {
-          router.navigate(`/app/c/${this.#state.collection_id}/search/${encodeURIComponent(searchText)}`);
-          searchBox.blur();
-        }
+    // The phone suggestions panel starts below the chip row, not over it.
+    this.shadowRoot.getElementById('nav-search-box').belowElement = this.shadowRoot.getElementById('search-terms');
+
+    // Phone chip row: the search bar owns the chips (it tells us what to show)
+    // and handles the row's clicks.
+    const searchBar = this.shadowRoot.getElementById('nav-search-box');
+    const termsRow = this.shadowRoot.getElementById('search-terms');
+    searchBar.addEventListener('pl-search-chips', (e) => {
+      termsRow.items = e.detail.items;
+      termsRow.op = e.detail.op;
+    });
+    termsRow.addEventListener('pl-search-edit', (e) => searchBar.editChip(e.detail.index));
+    termsRow.addEventListener('pl-search-remove', (e) => searchBar.removeChip(e.detail.index));
+    termsRow.addEventListener('pl-search-op', (e) => searchBar.setOp(e.detail.op));
+    termsRow.addEventListener('pl-search-clear', () => searchBar.clearAll());
+
+    // Search. The search bar and the chip row (phones) both fire pl-search with the
+    // complete new query text ('' clears the search).
+    this.shadowRoot.addEventListener('pl-search', (e) => {
+      const text = e.detail.text.trim();
+      if (!text) this.#setSearchText(''); // also drops any staged chips
+      if (text) {
+        router.navigate(`/app/c/${this.#state.collection_id}/search/${encodeURIComponent(text)}`);
+      } else {
+        router.navigate(`/app/c/${this.#state.collection_id}`);
       }
     });
 
@@ -500,9 +518,8 @@ class PlAppShell extends HTMLElement {
       if (select) select.value = String(collectionId);
     }
 
-    if (!searchText) {
-      this.shadowRoot.getElementById('nav-search-box').value = '';
-    }
+    // Show the running search (if any) as chips under the header.
+    this.#setSearchText(view === 'search' ? searchText : '');
 
     // If a slideshow is open and no new slideshow requested, just close it
     const gallery = this.#mainContent.querySelector('pl-gallery');
@@ -526,7 +543,6 @@ class PlAppShell extends HTMLElement {
 
       case 'search':
         this.#setActiveMenuItem(null);
-        this.shadowRoot.getElementById('nav-search-box').value = searchText;
         this.#mainContent.innerHTML = '';
         this.#mainContent.style.overflowY = 'hidden';
         this.#mainContent.appendChild(Object.assign(document.createElement('pl-gallery'), {
@@ -646,6 +662,12 @@ class PlAppShell extends HTMLElement {
     this.#sidebar.querySelectorAll('.sidebar-item').forEach(item => {
       item.classList.toggle('active', item.dataset.route === route);
     });
+  }
+
+  // Tells the search bar which search is running ('' = none). The bar then
+  // tells the chip row under the header (shown on phones only) what to show.
+  #setSearchText(text) {
+    this.shadowRoot.getElementById('nav-search-box').query = text || '';
   }
 
   // --- Progress Bar ---

@@ -57,6 +57,53 @@ Any change under `web/` should bump the `VERSION` constant in `web/sw.mjs` so th
 service worker triggers the PWA "new version available" update on installed
 clients.
 
+## Tests
+
+Go tests (from `go-server/`; the tags are needed for the SQLite tests):
+```bash
+go test -tags "fts5 sqlite_math_functions" ./...
+```
+
+Browser tests for the web UI live in `e2e/` and use
+[Playwright](https://playwright.dev). They run real components in Chromium
+against small harness pages (`e2e/harness/`), served by a tiny static server
+(`e2e/serve.mjs`). They do not start the Go server or log in, and they touch no
+library data. Shoelace loads from the CDN as in the app, so they need network
+access.
+```bash
+cd e2e
+npm install
+npx playwright install chromium   # once
+npm test                          # about 5 seconds
+```
+`npm test` starts its own static server (port 4173, or `PORT`). To look at a
+harness page yourself, run `node serve.mjs` and open
+`http://127.0.0.1:4173/search.html`.
+Today they cover the search box (`e2e/tests/search-bar.spec.mjs`): typing,
+quotes, chips and Backspace, on desktop and phone widths. The harness copies
+how `pl-app-shell` wires the search components together; if that wiring
+changes, change `e2e/harness/search.html` to match.
+
+### Checking in the real app
+
+To look at something in the real app without touching your library, run the
+dev binary against a throwaway data folder, on another port, with a test
+admin:
+```bash
+mkdir -p /tmp/pl-test/run /tmp/pl-test/data
+ln -sfn "$PWD/web" /tmp/pl-test/web     # from the repo root; served as ../web
+cd /tmp/pl-test/run                     # not go-server/: .env there is loaded
+export DATA_DIR=/tmp/pl-test/data JWT_SECRET=test-only \
+       GEONAMES_USERNAME=unused PORT=9100
+/path/to/photo-loka/go-server/photo-loka create-user \
+  --username test-admin --password <pass> --role admin
+/path/to/photo-loka/go-server/photo-loka
+```
+Then open `http://127.0.0.1:9100` (or drive it with Playwright) and log in.
+The library is empty. The server reads `.env` from its working directory, so
+starting it from `go-server/` would load your real settings. Delete
+`/tmp/pl-test` when done.
+
 ## Deployment
 
 These were the deployment options considered. **Option 4 (GitHub Actions) is

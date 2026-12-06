@@ -8,3 +8,7 @@ local-test*
 .env
 
 *chat*.md
+
+# Playwright (e2e/)
+test-results/
+playwright-report/

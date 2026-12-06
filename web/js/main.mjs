@@ -22,6 +22,7 @@ import 'shoelace/components/badge/badge.js';
 import 'shoelace/components/divider/divider.js';
 import 'shoelace/components/popup/popup.js';
 import 'shoelace/components/switch/switch.js';
+import 'shoelace/components/tag/tag.js';
 
 
 // Import app components
@@ -36,6 +37,8 @@ import './components/pl-album-name.js';
 import './components/pl-day-section.js';
 import './components/pl-gallery.js';
 import './components/pl-gallery-controls.js';
+import './components/pl-search-bar.js';
+import './components/pl-search-terms.js';
 import './components/pl-slide-media.js';
 import './components/pl-slide.js';
 import './components/pl-slideshow.js';

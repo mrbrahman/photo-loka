@@ -78,9 +78,22 @@ sl-progress-bar.hide {
   flex-shrink: 0;
 }
 
+/* The three header icons draw at the same width (18px). The menu icon's lines
+   do not reach the sides of its box (about 70% of it), so its box is bigger,
+   and its button padding is trimmed by that empty space so the gaps around
+   what is drawn stay 12px. */
 #nav-header > #hamburger-btn {
   padding: 0;
-  font-size: 1.4rem;
+  font-size: 26px;
+}
+#nav-header > #hamburger-btn::part(base) {
+  padding: 0 4px;
+}
+#nav-header > #nav-upload-btn sl-icon {
+  font-size: 18px;
+}
+#nav-header > #user-dropdown sl-icon-button {
+  font-size: 18px;
 }
 
 @keyframes spin360 {
@@ -92,29 +105,60 @@ sl-progress-bar.hide {
   animation: spin360 0.3s ease;
 }
 
-#nav-header > #nav-search-box {
-  flex-grow: 1;
-  /* Override flex-shrink:0 inherited from .nav-item so the search box can
-     shrink to fit narrow viewports (e.g. phones) instead of forcing the
-     header wider than the screen. Paired with min-width:0 (required for a
-     flex item to shrink below its content/intrinsic width). */
-  flex-shrink: 1;
-  min-width: 0;
-  height: 40px;
-  border-radius: 20px;
-  border: 1px solid var(--border-input);
-  font-size: medium;
-  font-family: inherit;
-  padding: 0 16px;
-  background-color: var(--bg-surface);
-  color: var(--text-primary);
+/* On wider screens the chips show inside the search box, so the row under
+   the header is for phones only. */
+@media (min-width: 641px) {
+  #search-terms {
+    display: none;
+  }
 }
 
-#nav-header > #nav-search-box:focus {
-  outline: none;
-  border-color: #66b3ff;
-  box-shadow: 0 0 0 3px rgba(102, 179, 255, 0.15);
+/* The search bar has a max width, so push Upload and Account to the right edge. */
+#nav-header > #nav-upload-btn {
+  margin-left: auto;
 }
+
+/* Header spacing: 12px between the things you see (icons, logo, title, search
+   box, Upload's label) and at both edges. Shoelace buttons carry their own
+   inner padding, so the item paddings here are what is left to make 12px.
+   The gap before Upload on wider screens is the push to the right, not a gap. */
+#nav-header > #nav-logo {
+  padding: 0 4px;
+}
+#nav-header > #nav-title {
+  padding: 0 4px 0 8px;
+}
+#nav-header > #nav-upload-btn {
+  padding: 0 0 0 4px;
+}
+#nav-header > #nav-upload-btn::part(base) {
+  padding: 0;
+}
+#nav-header > #nav-upload-btn::part(label) {
+  padding-right: 0;
+}
+#nav-header > #user-dropdown {
+  padding: 0 0 0 3px;
+}
+/* Desktop has no menu button, so the logo is first and needs the full edge gap. */
+@media (min-width: 1281px) {
+  #nav-header > #nav-logo {
+    padding-left: 8px;
+  }
+}
+/* Phones: no title, and the search box has a smaller margin there. */
+@media (max-width: 640px) {
+  #nav-header > #nav-logo {
+    padding-right: 8px;
+  }
+  #nav-header > #nav-upload-btn {
+    padding-left: 7px;
+  }
+}
+
+/* The search bar (pl-search-bar) sizes itself: it grows to fill the header and
+   has min-width:0 (with flex-shrink allowed) so it can shrink on narrow
+   viewports such as phones instead of forcing the header wider than the screen. */
 
 #nav-header > #nav-title {
   font-weight: 900;
@@ -156,6 +200,11 @@ sl-progress-bar.hide {
   #nav-header > #nav-upload-btn::part(base) {
     padding-left: 0;
     padding-right: 0;
+  }
+  /* A smaller logo leaves more room for the search box. */
+  #logo {
+    height: 32px;
+    width: 32px;
   }
 }
 

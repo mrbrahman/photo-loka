@@ -1,0 +1,408 @@
+:host {
+  display: block;
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  /* Do not stretch across a wide desktop header. The chip row below follows
+     this width (the shell measures the box). */
+  max-width: 720px;
+  margin: 0 8px;
+}
+
+/* --- Input box --- */
+
+#box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 40px;
+  padding: 0 8px 0 16px;
+  border-radius: 20px;
+  border: 1px solid var(--border-input);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+#box:focus-within {
+  border-color: #66b3ff;
+  box-shadow: 0 0 0 3px rgba(102, 179, 255, 0.15);
+}
+
+#lead {
+  flex: 0 0 auto;
+  color: var(--text-icon);
+}
+
+/* The chips and the text field share one line that scrolls sideways when
+   there are many chips. */
+#strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+#strip::-webkit-scrollbar {
+  display: none;
+}
+
+/* The left edge fades while scrolled, so a chip cut off there looks intentional. */
+#strip[scrolled] {
+  mask-image: linear-gradient(to right, transparent, #000 16px);
+}
+
+/* "Any of": shows while OR is on; clicking it goes back to AND. */
+#mode {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 13px;
+  background: var(--sidebar-active-bg);
+  color: var(--sidebar-active-text);
+  font: inherit;
+  font-size: 0.7rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+#mode[hidden] {
+  display: none;
+}
+
+#input {
+  /* At the end it fills the free space and keeps a minimum width, so the strip
+     scrolls instead of squeezing it. Among the chips the bar sets its width. */
+  flex: 1 0 120px;
+  min-width: 24px;
+  height: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 0.9rem;
+}
+
+#input::placeholder {
+  color: var(--text-placeholder);
+}
+
+#clear {
+  flex: 0 0 auto;
+}
+
+/* sl-icon-button sets its own display, which beats the hidden attribute. */
+#clear[hidden] {
+  display: none;
+}
+
+/* --- Dropdown panel --- */
+
+#panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 200;
+  box-sizing: border-box;
+  font-size: 0.85rem;
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+  padding: 8px 0;
+  border-radius: 16px;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-secondary);
+  box-shadow: 0 8px 24px var(--shadow-medium);
+}
+
+#panel[hidden] {
+  display: none;
+}
+
+.sec {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px 4px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.note {
+  padding: 6px 16px;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.note.err {
+  color: var(--status-error);
+}
+
+.note.err sl-icon {
+  vertical-align: -0.15em;
+}
+
+/* Phones: the shell shows the chips in a row under the header instead. */
+@media (max-width: 640px) {
+  #before,
+  #after,
+  #mode {
+    display: none !important;
+  }
+
+  /* No chips in the box here, so the text field just takes the space there is
+     (the 120px minimum would make the box scroll). */
+  #input {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+}
+
+.match {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px 2px;
+}
+
+.match-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.seg-group {
+  display: inline-flex;
+  border: 1px solid var(--border-input);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.seg {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.8rem;
+  padding: 4px 12px;
+  cursor: pointer;
+}
+
+.seg.on {
+  background: var(--sidebar-active-bg);
+  color: var(--sidebar-active-text);
+  font-weight: 700;
+}
+
+.seg:not(.on):hover,
+.seg.active:not(.on) {
+  background-color: var(--sidebar-hover);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 16px;
+  cursor: pointer;
+}
+
+.row:hover,
+.row.active,
+.chip.active {
+  background-color: var(--sidebar-hover);
+}
+
+.row .key {
+  font-weight: 700;
+}
+
+.row .desc {
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+.row > sl-icon {
+  flex: 0 0 auto;
+  color: var(--text-icon);
+}
+
+.recent-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x {
+  flex: 0 0 auto;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: 50%;
+  width: 28px;
+  height: 28px;
+  cursor: pointer;
+}
+
+.x:hover {
+  background-color: var(--sidebar-hover);
+  color: var(--text-primary);
+}
+
+/* Quick filter pills */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 16px 10px;
+}
+
+/* Two groups of quick filters: dates, then the rest. A thin line between them
+   keeps the groups apart when they wrap (phones). */
+.chips[data-group="date"] {
+  padding-bottom: 10px;
+}
+
+.chips[data-group="item"] {
+  margin: 0 16px;
+  padding: 10px 0;
+  border-top: 1px dashed var(--border-secondary);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border: 1px solid var(--border-input);
+  border-radius: 16px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.chip:hover {
+  background-color: var(--sidebar-hover);
+}
+
+.chip sl-icon {
+  color: var(--text-icon);
+}
+
+.dates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 0 16px 10px;
+}
+
+.dates sl-input {
+  flex: 1 1 130px;
+}
+
+.foot {
+  margin-top: 6px;
+  padding: 6px 16px 0;
+  border-top: 1px solid var(--border-secondary);
+}
+
+.link {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+  padding: 4px 0;
+}
+
+.link:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+
+.sec .link {
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 400;
+}
+
+.foot .link.active {
+  text-decoration: underline;
+}
+
+/* --- Help dialog --- */
+
+#help-table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.8rem;
+}
+
+#help-table td {
+  padding: 6px 8px 6px 0;
+  vertical-align: top;
+}
+
+#help-table td:last-child {
+  text-align: right;
+}
+
+.help-sub {
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+
+.example {
+  border: 1px solid var(--border-input);
+  border-radius: 6px;
+  background: var(--bg-surface-alt);
+  color: var(--text-primary);
+  font-family: monospace;
+  font-size: 0.75rem;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.example:hover {
+  border-color: #66b3ff;
+}
+
+code {
+  font-family: monospace;
+}
+
+/* --- Phone: the panel is a card under the header, as wide as the screen
+   less the header's 12px edges, and only as tall as it needs. The gallery
+   stays visible around it; tapping it closes the panel. --- */
+
+@media (max-width: 640px) {
+  :host {
+    margin: 0 4px;
+  }
+
+  #panel {
+    position: fixed;
+    top: var(--panel-top, 64px);
+    left: 12px;
+    right: 12px;
+    max-height: calc(100dvh - var(--panel-top, 64px) - 12px);
+  }
+}

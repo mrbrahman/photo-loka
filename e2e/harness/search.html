@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<!--
+  Harness for the search UI tests: a mock header with the real pl-search-bar and
+  pl-search-terms. It copies how pl-app-shell wires them together (searching
+  "navigates" by setting the query again, staged chips go to the phone chip
+  row). If that wiring in web/js/components/pl-app-shell.js changes, change it
+  here too.
+
+  Shoelace comes from the CDN like in the app, so the tests need network access.
+-->
+<html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="/web/css/theme-vars.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@shoelace-style/shoelace@2.15.1/cdn/themes/light.css">
+<script data-shoelace="https://cdn.jsdelivr.net/npm/@shoelace-style/shoelace@2.15.1/cdn/"></script>
+<link href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700;900&display=block" rel="stylesheet">
+<script type="importmap">{"imports":{"shoelace/":"https://cdn.jsdelivr.net/npm/@shoelace-style/shoelace@2.15.1/cdn/"}}</script>
+<style>
+/* the chip row under the header is for phones only, as in the app shell */
+@media(min-width:641px){#terms{display:none}}
+:root{--sl-font-sans:'Lato',sans-serif;--sl-font-size-medium:0.9rem}
+body{margin:0;overflow:hidden;font-family:Lato,sans-serif;background:var(--bg-page)}
+#app{height:100vh;display:flex;flex-direction:column}
+#nav-header{flex:0 0 60px;box-sizing:border-box;display:flex;align-items:center;padding:10px 4px;background:var(--bg-page);box-shadow:0 1px 3px var(--shadow-light)}
+#nav-header>.i{padding:0 8px;flex-shrink:0}
+.up{margin-left:auto}
+#hb{font-size:1.4rem;padding:0!important}
+#logo{width:36px;height:36px;display:block}
+.title{font-weight:900}
+@media(max-width:640px){.title,.up span{display:none}}
+main{flex:1;background:var(--bg-surface-alt);padding:20px}
+</style></head><body>
+<div id="app">
+ <nav id="nav-header">
+  <sl-icon-button class="i" id="hb" name="list"></sl-icon-button>
+  <a class="i"><img id="logo" src="/web/assets/icon-454.png"></a>
+  <span class="i title">Photo-Loka</span>
+  <pl-search-bar id="bar"></pl-search-bar>
+  <sl-button class="i up" variant="text"><sl-icon slot="prefix" name="cloud-upload"></sl-icon><span>Upload files</span></sl-button>
+  <sl-icon-button class="i" name="person-circle"></sl-icon-button>
+ </nav>
+ <pl-search-terms id="terms"></pl-search-terms>
+ <main>gallery area</main>
+</div>
+<script type="module">
+import 'shoelace/components/icon/icon.js';
+import 'shoelace/components/icon-button/icon-button.js';
+import 'shoelace/components/button/button.js';
+import 'shoelace/components/input/input.js';
+import 'shoelace/components/dialog/dialog.js';
+import 'shoelace/components/tag/tag.js';
+import '/web/js/components/pl-search-bar.js';
+import '/web/js/components/pl-search-terms.js';
+
+const bar = document.getElementById('bar');
+const terms = document.getElementById('terms');
+bar.belowElement = terms;
+
+// Texts of the searches that were run (what the shell would navigate to).
+window.__searches = [];
+document.addEventListener('pl-search', (e) => {
+  window.__searches.push(e.detail.text);
+  bar.query = e.detail.text;
+});
+bar.addEventListener('pl-search-chips', (e) => { terms.items = e.detail.items; terms.op = e.detail.op; });
+terms.addEventListener('pl-search-edit', (e) => bar.editChip(e.detail.index));
+terms.addEventListener('pl-search-remove', (e) => bar.removeChip(e.detail.index));
+terms.addEventListener('pl-search-op', (e) => bar.setOp(e.detail.op));
+terms.addEventListener('pl-search-clear', () => bar.clearAll());
+
+// After the listeners, as in the shell (which wires them up before any route).
+bar.query = new URLSearchParams(location.search).get('q') || '';
+
+window.ready = true;
+</script></body></html>

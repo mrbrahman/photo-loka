@@ -114,6 +114,14 @@ through an import map.
   albums, collections, media, faces, admin, account, upload, frame, push).
 - **App shell**: `pl-app-shell` holds the sidebar, header, collection picker,
   upload entry and the service-worker update banner.
+- **Search UI**: `pl-search-bar` (the header box and its suggestions panel)
+  and `pl-search-terms` (chips: inside the box or, on phones, in a row under
+  the header). The search bar owns the chips (their order, which are not
+  searched yet, and where the text field sits among them) and fires
+  `pl-search` for the shell to navigate. The shell passes the chips to the
+  phone row and the row's clicks back to the bar. Both share `search-query`,
+  which mirrors the query syntax for labels and validation. The server stays
+  the real parser.
 - **Timeline gallery**: `pl-gallery` drives the view. It uses
   `pl-gallery-layout` (geometry and windowed painting), `pl-day-section`,
   `pl-album`, `pl-thumb`, `pl-gallery-controls` and `pl-gallery-index`
