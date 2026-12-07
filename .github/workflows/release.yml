@@ -1,4 +1,7 @@
 name: Build & Release
+# Label each run by its tag (without this, the Actions page shows the message
+# of the commit the tag points at).
+run-name: Release ${{ github.ref_name }}
 
 # Pushing a version tag (e.g. v1.0.0) triggers a release build on GitHub CI
 # and attaches the compiled binary to the GitHub release for that tag.
@@ -24,6 +27,8 @@ jobs:
         with:
           # Must match the toolchain in go-server/go.mod (go 1.25.0).
           go-version: '1.25'
+          # go.sum is not at the repo root, so point the module cache at it.
+          cache-dependency-path: go-server/go.sum
 
       - uses: actions/setup-node@v4
         with:
