@@ -235,10 +235,16 @@ release when the tag appears on GitHub.
      comments and documentation, refactors, tests, build, CI and dependency
      changes (including no longer loading something from a CDN), and
      performance work with no visible effect.
-   - One short sentence on the main theme, then a flat list of short bullets.
-     No category headings ("New", "Fixed" and so on): it should be a quick read.
-   - One bullet per feature, not per commit: merge commits about the same
-     feature (even across `go-server:` and `web:`) into one bullet.
+   - One short sentence on the main theme, then one or two short bullets for
+     the main features only, at a high level. No category headings ("New",
+     "Fixed" and so on): it should be a quick read.
+   - Group related work (even across commits, `go-server:` and `web:`) under
+     one feature, and do not list its parts. Leave out smaller improvements and
+     fixes unless they are the main change of the release.
+   - Example (v0.47.0), a theme line and two bullets:
+     `A friendlier search bar.` / `New search bar with chips and suggestions` /
+     `AI search: ai:"phrase" combines with other filters, and ai+ matches plain
+     words by AI`.
    - Reword for readability and drop scope prefixes.
    - Exclude changes to `AGENTS.md` and other agent config (`agents:`
      commits): they are not app features. Also skip other chore commits.
