@@ -79,10 +79,13 @@ npm test                          # about 5 seconds
 `npm test` starts its own static server (port 4173, or `PORT`). To look at a
 harness page yourself, run `node serve.mjs` and open
 `http://127.0.0.1:4173/search.html`.
-Today they cover the search box (`e2e/tests/search-bar.spec.mjs`): typing,
-quotes, chips and Backspace, on desktop and phone widths. The harness copies
-how `pl-app-shell` wires the search components together; if that wiring
-changes, change `e2e/harness/search.html` to match.
+Today they cover the search box (`search-bar.spec.mjs`,
+`search-suggestions.spec.mjs`): typing, quotes, chips, Backspace and the
+suggestion rows, on desktop and phone widths; and the frame dialog
+(`frame-dialog.spec.mjs`): its query field and preview. The tests answer the
+API calls the components make with Playwright's `page.route`. The search
+harness copies how `pl-app-shell` wires the search components together; if
+that wiring changes, change `e2e/harness/search.html` to match.
 
 ### Checking in the real app
 

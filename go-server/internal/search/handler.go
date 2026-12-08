@@ -2,6 +2,7 @@ package search
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -73,7 +74,13 @@ func getTimeline(c *gin.Context) {
 type searchRequest struct {
 	CollectionID *int64 `json:"collection_id"`
 	SearchText   string `json:"searchText"`
+	// Limit > 0 asks for a preview instead: { total, items } with the match
+	// count and the first Limit items, newest first (see PreviewSearch).
+	Limit int `json:"limit"`
 }
+
+// maxPreviewLimit caps a preview's items.
+const maxPreviewLimit = 200
 
 // search runs a full-text search query.
 func search(c *gin.Context) {
@@ -92,7 +99,20 @@ func search(c *gin.Context) {
 		return
 	}
 
-	results, err := RunSearch(req.CollectionID, req.SearchText, false, true, "", nil)
+	if req.Limit < 0 || req.Limit > maxPreviewLimit {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": gin.H{"message": fmt.Sprintf("limit must be between 1 and %d", maxPreviewLimit), "code": "VALIDATION_ERROR"},
+		})
+		return
+	}
+
+	var results interface{}
+	var err error
+	if req.Limit > 0 {
+		results, err = PreviewSearch(req.CollectionID, req.SearchText, req.Limit)
+	} else {
+		results, err = RunSearch(req.CollectionID, req.SearchText, false, true, "", nil)
+	}
 	if errors.Is(err, ErrMLUnavailable) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{
 			"error": gin.H{"message": err.Error(), "code": "ML_UNAVAILABLE"},
@@ -280,17 +300,22 @@ func getTrashedItems(c *gin.Context) {
 }
 
 // getSearchSuggestions returns the people and places for the search box's
-// suggestions panel. GET /getSearchSuggestions?collection_id=N
+// suggestions panel. GET /getSearchSuggestions?collection_id=N (no
+// collection_id: across all collections, as for a frame that shows them all).
 func getSearchSuggestions(c *gin.Context) {
-	cid, err := strconv.ParseInt(c.Query("collection_id"), 10, 64)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": gin.H{"message": "collection_id is required", "code": "VALIDATION_ERROR"},
-		})
-		return
+	var collectionID *int64
+	if cidStr := c.Query("collection_id"); cidStr != "" {
+		cid, err := strconv.ParseInt(cidStr, 10, 64)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"error": gin.H{"message": "Invalid collection_id", "code": "VALIDATION_ERROR"},
+			})
+			return
+		}
+		collectionID = &cid
 	}
 
-	suggestions, err := GetSuggestions(cid)
+	suggestions, err := GetSuggestions(collectionID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"error": gin.H{"message": err.Error(), "code": "INTERNAL_ERROR"},

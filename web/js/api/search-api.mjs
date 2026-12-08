@@ -2,11 +2,13 @@
 
 import { authenticatedFetch } from '../authn.mjs';
 
-export async function searchItems(collectionId, searchText) {
+// With `limit`, returns a preview instead: { total, items } with the match
+// count and the first `limit` items, newest first.
+export async function searchItems(collectionId, searchText, { limit } = {}) {
   let res = await authenticatedFetch('/api/search', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ collection_id: collectionId, searchText })
+    body: JSON.stringify({ collection_id: collectionId, searchText, ...(limit ? { limit } : {}) })
   });
   if (!res.ok) throw await res.json().catch(() => ({ error: { message: `${res.status} ${res.statusText}` } }));
   return await res.json();
@@ -46,10 +48,12 @@ export async function getGpsCoordinates(collectionId) {
   return await res.json();
 }
 
-// People (with a sample face) and places to suggest in the search box.
+// People (with a sample face) and places to suggest in the search box, for a
+// collection (null: all collections).
 // Returns { people: [{ name, uuid, cluster_id }], places: [{ name }] }.
 export async function getSearchSuggestions(collectionId) {
-  let res = await authenticatedFetch(`/api/getSearchSuggestions?collection_id=${encodeURIComponent(collectionId)}`);
+  const query = collectionId == null ? '' : `?collection_id=${encodeURIComponent(collectionId)}`;
+  let res = await authenticatedFetch(`/api/getSearchSuggestions${query}`);
   if (!res.ok) throw await res.json().catch(() => ({ error: { message: `${res.status} ${res.statusText}` } }));
   return await res.json();
 }

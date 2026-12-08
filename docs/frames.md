@@ -10,11 +10,17 @@ All that you do is open `http://<server-ip>/frame.html` in the device's browser.
 
 When approving, you either create a new frame or attach the request to an existing one (for example to replace a TV and keep its settings), and specify
 * A name and the collection to show
-* A search criteria (see [Searching](search.md))
+* A search criteria (see [Searching](search.md)), in the same search box as
+  the main app: chips, quick filters, and the people and places of the chosen
+  collection. Enter turns what you typed into chips; nothing is searched, the
+  chips are the frame's query. Date filters such as "This week in past years"
+  are relative, so the frame follows the calendar
 * A display order
 * A reset schedule (crontab format) - to auto-refresh the playlist for the frame
 * Daily Pause range - to auto pause the frame during that time period
 
+Below the settings, a preview follows the query and collection as you change
+them: how many items match and a row of the first 30 (newest first).
 The frame then starts by itself. Photos dissolve into each other and slowly zoom and drift while they are shown (not if the device asks for reduced motion). A paired frame is identified by a secret token kept in the browser (an HttpOnly cookie), not by its IP address. In Admin > Frames you can see whether each frame is online, pause or resume it, edit it, or unpair it (the device goes back to showing a pairing code and its settings are kept). Deleting a frame also unpairs it.
 
 **Fullscreen and installing as an app:** over HTTPS you can install the frame page as its own app (for example "Add to Home screen" or "Install" in Chrome on Android). The installed app opens fullscreen with no interaction. In a plain browser tab, a click, or an Enter or Space key press (a TV remote's select button counts), switches to fullscreen; leave it with Esc or Back, and the next click brings it back, so to stay out of fullscreen do not click the page. In fullscreen the mouse pointer hides after a few idle seconds. iPhone Safari has no page fullscreen, so install it from the Share menu there instead. Use a device that has only the frame installed: where the main app is already installed, Chrome on Android sees the frame page as inside the main app (its scope covers the whole site) and says the app is already installed. If one device needs both, serve the frame from a separate hostname (for example `frame.example.com` pointing at the same server), which makes it a separate site.

@@ -2,6 +2,26 @@
   display: block;
 }
 
+/* Wide enough for the search field's suggestions (720px, like the header's
+   search bar). Shoelace keeps it inside the screen on phones. */
+sl-dialog {
+  --width: 720px;
+}
+
+/* The query field (a pl-search-bar), labelled like the Shoelace fields. */
+.field-label {
+  display: block;
+  margin-bottom: var(--sl-spacing-3x-small);
+  font-size: var(--sl-input-label-font-size-small);
+  color: var(--sl-input-label-color);
+}
+
+.field-error {
+  margin-top: var(--sl-spacing-3x-small);
+  font-size: var(--sl-input-help-text-font-size-small);
+  color: var(--status-error);
+}
+
 sl-input::part(input)::placeholder {
   color: var(--text-placeholder);
   opacity: 1;
@@ -67,17 +87,29 @@ sl-input::part(input)::placeholder {
   font-weight: 600;
 }
 
-.preview-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+/* One row of thumbnails that scrolls sideways. */
+.preview-row {
+  display: flex;
   gap: 0.5rem;
+  min-height: 80px;
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
 
 .preview-item {
-  aspect-ratio: 1;
+  flex: 0 0 80px;
+  height: 80px;
   background: var(--bg-surface-alt);
   border-radius: 4px;
   overflow: hidden;
+}
+
+.preview-item.more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
 }
 
 .preview-item img {

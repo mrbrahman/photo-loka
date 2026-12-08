@@ -40,8 +40,9 @@ type Suggestions struct {
 	Places []PlaceSuggestion  `json:"places"`
 }
 
-// GetSuggestions returns the people and places to suggest for a collection.
-func GetSuggestions(collectionID int64) (*Suggestions, error) {
+// GetSuggestions returns the people and places to suggest for a collection
+// (nil: across all collections).
+func GetSuggestions(collectionID *int64) (*Suggestions, error) {
 	people, err := suggestPeople(collectionID)
 	if err != nil {
 		return nil, err
@@ -57,7 +58,7 @@ func GetSuggestions(collectionID int64) (*Suggestions, error) {
 // face as the sample for the thumbnail. Only named people are suggested:
 // search matches people by name (the faces column), so an unnamed face could
 // not be searched for.
-func suggestPeople(collectionID int64) ([]PersonSuggestion, error) {
+func suggestPeople(collectionID *int64) ([]PersonSuggestion, error) {
 	rows, err := database.DB.Query(`
 		WITH faces AS (
 			SELECT fr.person_name AS name, fr.uuid, fr.cluster_id, fr.confidence, m.album_date
@@ -65,7 +66,7 @@ func suggestPeople(collectionID int64) ([]PersonSuggestion, error) {
 			JOIN metadata m ON m.uuid = fr.uuid
 			WHERE fr.person_name IS NOT NULL AND trim(fr.person_name) <> ''
 			  AND fr.cluster_id IS NOT NULL
-			  AND m.collection_id = ?
+			  AND (? IS NULL OR m.collection_id = ?)
 			  AND coalesce(m.is_trashed, 0) = 0
 			  AND coalesce(m.is_private, 0) = 0
 		),
@@ -86,7 +87,7 @@ func suggestPeople(collectionID int64) ([]PersonSuggestion, error) {
 		JOIN sample s ON s.name = r.name AND s.rn = 1
 		ORDER BY r.recent > 0 DESC, r.recent DESC, r.total DESC, r.name
 		LIMIT ?`,
-		collectionID, suggestionRecentWindow, suggestionLimit)
+		collectionID, collectionID, suggestionRecentWindow, suggestionLimit)
 	if err != nil {
 		return nil, fmt.Errorf("querying people suggestions: %w", err)
 	}
@@ -106,12 +107,12 @@ func suggestPeople(collectionID int64) ([]PersonSuggestion, error) {
 // suggestPlaces returns cities (geo_city). The search box searches for them
 // as location: terms, which match the address (geo_address) that holds the
 // city.
-func suggestPlaces(collectionID int64) ([]PlaceSuggestion, error) {
+func suggestPlaces(collectionID *int64) ([]PlaceSuggestion, error) {
 	rows, err := database.DB.Query(`
 		SELECT geo_city
 		FROM metadata
 		WHERE geo_city IS NOT NULL AND trim(geo_city) <> ''
-		  AND collection_id = ?
+		  AND (? IS NULL OR collection_id = ?)
 		  AND coalesce(is_trashed, 0) = 0
 		  AND coalesce(is_private, 0) = 0
 		GROUP BY geo_city
@@ -119,7 +120,7 @@ func suggestPlaces(collectionID int64) ([]PlaceSuggestion, error) {
 		         sum(album_date >= date('now', 'localtime', ?)) DESC,
 		         count(*) DESC, geo_city
 		LIMIT ?`,
-		collectionID, suggestionRecentWindow, suggestionRecentWindow, suggestionLimit)
+		collectionID, collectionID, suggestionRecentWindow, suggestionRecentWindow, suggestionLimit)
 	if err != nil {
 		return nil, fmt.Errorf("querying place suggestions: %w", err)
 	}

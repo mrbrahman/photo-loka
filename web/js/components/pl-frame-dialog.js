@@ -2,6 +2,7 @@ import { notify, escapeHtml, describeUserAgent } from '../utils.mjs';
 import { searchItems } from '../api/search-api.mjs';
 import { updateFrame, approveFrameRequest } from '../api/admin-api.mjs';
 import { cronToHuman, isValidCron } from '../cron-utils.mjs';
+import './pl-search-bar.js';
 
 import sheet from "./styles/pl-frame-dialog.css" with { type: "css" };
 
@@ -12,15 +13,23 @@ import sheet from "./styles/pl-frame-dialog.css" with { type: "css" };
 //    select; picking an existing frame loads its settings into the form).
 // Nothing is sent until Save/Approve. On success it fires `pl-frame-saved`
 // (bubbles, composed) and the manager refetches from the server.
+//
+// The query is a pl-search-bar in field mode (chips and suggestions, but it
+// never searches). The preview below it follows the query and collection by
+// itself: the match count and the first PREVIEW_LIMIT thumbnails.
 
 const ALL_COLLECTIONS = 'all';
 const NEW_FRAME = 'new';
 const PAUSE_RANGE = /^([01]?\d|2[0-3]):[0-5]\d-([01]?\d|2[0-3]):[0-5]\d$/;
+const PREVIEW_LIMIT = 30;
+const PREVIEW_DELAY = 500; // ms after the last change
 
 class PlFrameDialog extends HTMLElement {
   #frame = null;     // frame being edited (edit mode)
   #request = null;   // pairing request being approved (pair mode)
   #frames = [];      // existing frames, for the "Pair with" select
+  #previewTimer = 0;
+  #previewSeq = 0;   // only the latest preview request is shown
 
   static template = document.createElement('template');
   static {
@@ -42,7 +51,11 @@ class PlFrameDialog extends HTMLElement {
           <sl-input id="name" label="Frame name" size="small" required></sl-input>
           <sl-select id="collection" label="Collection" size="small"></sl-select>
 
-          <sl-input id="search" label="Search query" size="small" class="full-width" required></sl-input>
+          <div class="field full-width">
+            <label class="field-label" id="search-label">Search query</label>
+            <pl-search-bar id="search" field aria-labelledby="search-label"></pl-search-bar>
+            <div id="search-error" class="field-error" hidden>Add at least one search term.</div>
+          </div>
 
           <sl-select id="order" label="Display order" size="small">
             <sl-option value="ASC">Date (oldest first)</sl-option>
@@ -57,9 +70,9 @@ class PlFrameDialog extends HTMLElement {
           <div class="preview full-width">
             <div class="preview-header">
               <span>Preview</span>
-              <sl-button size="small" type="button" id="preview-btn">Load preview</sl-button>
+              <span id="preview-count" class="note"></span>
             </div>
-            <div id="preview-grid" class="preview-grid" hidden></div>
+            <div id="preview-row" class="preview-row"></div>
           </div>
         </form>
 
@@ -145,13 +158,16 @@ class PlFrameDialog extends HTMLElement {
   #fill(frame) {
     this.#el('name').value = frame?.frame_name || '';
     this.#el('collection').value = frame?.collection_id ? String(frame.collection_id) : ALL_COLLECTIONS;
-    this.#el('search').value = frame?.search_str || '';
+    const search = this.#el('search');
+    search.collectionId = this.#el('collection').value; // 'all' or an id: its suggestions
+    search.query = frame?.search_str || '';
+    this.#el('search-error').hidden = true;
     this.#el('order').value = frame?.display_order || 'RANDOM';
     this.#el('pause').value = frame?.daily_pause_range || '';
     this.#el('cron').value = frame?.reset_schedule || '';
     this.#el('replace-note').hidden = !(frame?.paired && this.#request);
     this.#validateSchedule();
-    this.#clearPreview();
+    this.#loadPreview();
   }
 
   #collect() {
@@ -159,7 +175,7 @@ class PlFrameDialog extends HTMLElement {
     return {
       frame_name: this.#el('name').value.trim(),
       collection_id: collection === ALL_COLLECTIONS ? null : parseInt(collection, 10),
-      search_str: this.#el('search').value.trim(),
+      search_str: this.#el('search').value,
       display_order: this.#el('order').value,
       daily_pause_range: this.#el('pause').value.trim() || null,
       reset_schedule: this.#el('cron').value.trim() || null,
@@ -184,44 +200,59 @@ class PlFrameDialog extends HTMLElement {
   }
 
   #clearPreview() {
-    const grid = this.#el('preview-grid');
-    grid.innerHTML = '';
-    grid.hidden = true;
+    clearTimeout(this.#previewTimer);
+    this.#previewSeq++;
+    this.#el('preview-count').textContent = '';
+    this.#el('preview-row').innerHTML = '';
+  }
+
+  // The preview follows the query and collection, once they stop changing.
+  #schedulePreview() {
+    clearTimeout(this.#previewTimer);
+    this.#previewTimer = setTimeout(() => this.#loadPreview(), PREVIEW_DELAY);
   }
 
   async #loadPreview() {
-    const search = this.#el('search').value.trim();
+    clearTimeout(this.#previewTimer);
+    const seq = ++this.#previewSeq;
+    const count = this.#el('preview-count');
+    const row = this.#el('preview-row');
+    const search = this.#el('search').value;
     if (!search) {
-      notify('Enter a search query first', 'warning');
+      count.textContent = '';
+      row.innerHTML = '<div class="note">Add a search term to see what the frame will show.</div>';
       return;
     }
     const collection = this.#el('collection').value;
-    const btn = this.#el('preview-btn');
-    btn.loading = true;
+    count.textContent = 'Loading...';
     try {
-      const results = await searchItems(collection === ALL_COLLECTIONS ? null : collection, search);
-      const items = results.flatMap(album => album.items).slice(0, 6);
-      const grid = this.#el('preview-grid');
-      grid.innerHTML = items.length
-        ? items.map(item => `
+      // The server wants a number (the select's value is a string).
+      const { total, items } = await searchItems(
+        collection === ALL_COLLECTIONS ? null : parseInt(collection, 10), search, { limit: PREVIEW_LIMIT });
+      if (seq !== this.#previewSeq) return; // a newer preview is on its way
+      count.textContent = total === 1 ? '1 item matches' : `${total.toLocaleString()} items match`;
+      const more = total - items.length;
+      row.innerHTML = items.length
+        ? items.map(item => /* html */ `
             <div class="preview-item">
-              <img src="/api/getThumbnail?uuid=${encodeURIComponent(item.uuid)}&height=100" alt="">
+              <img loading="lazy" alt="" src="/api/getThumbnail?uuid=${encodeURIComponent(item.data.id)}&height=100">
             </div>`).join('')
+          + (more > 0 ? `<div class="preview-item more">+${more.toLocaleString()} more</div>` : '')
         : '<div class="note">No items match this search.</div>';
-      grid.hidden = false;
-      btn.textContent = 'Refresh preview';
-    } catch (error) {
-      notify('Failed to load preview', 'error');
-      console.error(error);
-    } finally {
-      btn.loading = false;
+    } catch (err) {
+      if (seq !== this.#previewSeq) return;
+      count.textContent = '';
+      row.innerHTML = `<div class="note">${escapeHtml(err?.error?.message || 'Could not load the preview.')}</div>`;
     }
   }
 
   async #save() {
     this.#validateSchedule();
     const form = this.#el('form');
-    if (!form.reportValidity()) return;
+    // The query field is not a native control, so check it here.
+    const noSearch = !this.#el('search').value;
+    this.#el('search-error').hidden = !noSearch;
+    if (!form.reportValidity() || noSearch) return;
 
     const data = this.#collect();
     const btn = this.#el('save-btn');
@@ -260,13 +291,20 @@ class PlFrameDialog extends HTMLElement {
     this.#el('save-btn').addEventListener('click', () => this.#save());
     this.#el('cancel-btn').addEventListener('click', () => this.#el('dialog').hide());
     this.#el('form').addEventListener('submit', (e) => { e.preventDefault(); this.#save(); });
-    this.#el('preview-btn').addEventListener('click', () => this.#loadPreview());
+    // A thumbnail that fails to load leaves its plain tile, not a broken image.
+    this.#el('preview-row').addEventListener('error', (e) => {
+      if (e.target.tagName === 'IMG') e.target.remove();
+    }, true);
 
-    // A changed query or collection makes the shown preview stale.
-    for (const id of ['search', 'collection']) {
-      this.#el(id).addEventListener('sl-input', () => this.#clearPreview());
-      this.#el(id).addEventListener('sl-change', () => this.#clearPreview());
-    }
+    // The preview follows the query and the collection.
+    this.#el('search').addEventListener('pl-search-change', () => {
+      this.#el('search-error').hidden = true;
+      this.#schedulePreview();
+    });
+    this.#el('collection').addEventListener('sl-change', () => {
+      this.#el('search').collectionId = this.#el('collection').value;
+      this.#schedulePreview();
+    });
     this.#el('pause').addEventListener('sl-input', () => this.#validateSchedule());
     this.#el('cron').addEventListener('sl-input', () => this.#validateSchedule());
 
@@ -284,6 +322,7 @@ class PlFrameDialog extends HTMLElement {
       if (e.target !== this.#el('dialog')) return;
       this.#frame = null;
       this.#request = null;
+      this.#clearPreview();
     });
   }
 }

@@ -154,15 +154,15 @@
 
 /* Phones: the shell shows the chips in a row under the header instead. */
 @media (max-width: 640px) {
-  #before,
-  #after,
-  #mode {
+  :host(:not([field])) #before,
+  :host(:not([field])) #after,
+  :host(:not([field])) #mode {
     display: none !important;
   }
 
   /* No chips in the box here, so the text field just takes the space there is
      (the 120px minimum would make the box scroll). */
-  #input {
+  :host(:not([field])) #input {
     flex: 1 1 auto;
     min-width: 0;
   }
@@ -521,4 +521,22 @@ code {
     right: 12px;
     max-height: calc(100dvh - var(--panel-top, 64px) - 12px);
   }
+}
+
+/* --- Field mode (a form field, e.g. in the frame dialog) --- */
+
+:host([field]) {
+  max-width: none;
+  margin: 0;
+}
+
+/* Placed against the screen under the box (see #placePanel), so a dialog's
+   scrolling body does not clip it. */
+:host([field]) #panel {
+  position: fixed;
+  top: var(--panel-top, 0);
+  left: var(--panel-left, 0);
+  right: auto;
+  width: var(--panel-width, 100%);
+  max-height: min(60vh, calc(100dvh - var(--panel-top, 0px) - 12px));
 }

@@ -120,7 +120,9 @@ through an import map.
   the header). The search bar owns the chips (their order, which are not
   searched yet, and where the text field sits among them) and fires
   `pl-search` for the shell to navigate. The shell passes the chips to the
-  phone row and the row's clicks back to the bar. Both share `search-query`,
+  phone row and the row's clicks back to the bar. With the `field` attribute
+  the search bar is a form field instead (the frame dialog's query): it never
+  searches, and its chips are the value. Both share `search-query`,
   which mirrors the query syntax for labels and validation. The server stays
   the real parser.
 - **Timeline gallery**: `pl-gallery` drives the view. It uses

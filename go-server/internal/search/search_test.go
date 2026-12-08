@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"testing"
 
@@ -275,5 +276,88 @@ func TestBuildFilter_ExecutesAgainstDB(t *testing.T) {
 	}
 	if n := countMatches(t, `zzz ai+`, fake.lookup); n != 3 {
 		t.Errorf("zzz ai+ matched %d, want 3", n)
+	}
+}
+
+// previewIDs returns the ids of a preview's items.
+func previewIDs(t *testing.T, p *Preview) []string {
+	t.Helper()
+	var ids []string
+	for _, raw := range p.Items {
+		var it struct {
+			Data struct {
+				ID string `json:"id"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &it); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, it.Data.ID)
+	}
+	return ids
+}
+
+func TestPreviewSearch_CountsAllAndReturnsTheFirstN(t *testing.T) {
+	openTestDB(t)
+	cid := int64(1)
+	full, err := RunSearch(&cid, "album:trip", false, false, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := len(full.([]FlatResult))
+
+	p, err := PreviewSearch(&cid, "album:trip", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Total != int64(want) {
+		t.Errorf("total = %d, want %d (every match, not just the first 5)", p.Total, want)
+	}
+	if len(p.Items) != 5 {
+		t.Fatalf("got %d items, want 5", len(p.Items))
+	}
+
+	// newest first: the first items are the latest album dates
+	var latest string
+	if err := database.DB.QueryRow(`SELECT max(album_date) FROM metadata WHERE collection_id = 1
+		AND album_name = 'Trip to park' AND coalesce(is_trashed,0) = 0 AND coalesce(is_private,0) = 0`).Scan(&latest); err != nil {
+		t.Fatal(err)
+	}
+	var first string
+	if err := database.DB.QueryRow(`SELECT album_date FROM metadata WHERE uuid = ?`, previewIDs(t, p)[0]).Scan(&first); err != nil {
+		t.Fatal(err)
+	}
+	if first != latest {
+		t.Errorf("first item's album date = %s, want the latest (%s)", first, latest)
+	}
+}
+
+func TestPreviewSearch_FewerMatchesThanTheLimit(t *testing.T) {
+	openTestDB(t)
+	p, err := PreviewSearch(nil, "uuid:u0001", 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Total != 1 || !reflect.DeepEqual(previewIDs(t, p), []string{"u0001"}) {
+		t.Errorf("got total %d, items %v; want 1, [u0001]", p.Total, previewIDs(t, p))
+	}
+
+	p, err = PreviewSearch(nil, "album:nosuchalbum", 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Total != 0 || p.Items == nil || len(p.Items) != 0 {
+		t.Errorf("no matches: got %+v, want total 0 and an empty (not null) list", p)
+	}
+}
+
+func TestPreviewSearch_RandomCountsThePickedSet(t *testing.T) {
+	openTestDB(t)
+	p, err := PreviewSearch(nil, "random:7", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Total != 7 || len(p.Items) != 3 {
+		t.Errorf("got total %d, %d items; want 7 and 3", p.Total, len(p.Items))
 	}
 }

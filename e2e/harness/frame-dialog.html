@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<!--
+  Harness for the frame dialog tests: the real pl-frame-dialog (with its
+  pl-search-bar in field mode), opened with a sample frame. The tests answer
+  the API calls it makes (search, suggestions, updateFrame) with page.route.
+  Shoelace and cronstrue come from the CDN, so the tests need network access.
+-->
+<html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="/web/css/theme-vars.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@shoelace-style/shoelace@2.15.1/cdn/themes/light.css">
+<script data-shoelace="https://cdn.jsdelivr.net/npm/@shoelace-style/shoelace@2.15.1/cdn/"></script>
+<link href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700;900&display=block" rel="stylesheet">
+<script type="importmap">{"imports":{
+  "shoelace/": "https://cdn.jsdelivr.net/npm/@shoelace-style/shoelace@2.15.1/cdn/",
+  "cronstrue": "https://cdn.jsdelivr.net/npm/cronstrue@2.50.0/+esm"
+}}</script>
+<style>
+:root{--sl-font-sans:'Lato',sans-serif;--sl-font-size-medium:0.9rem}
+body{margin:0;font-family:Lato,sans-serif;background:var(--bg-page)}
+</style></head><body>
+<pl-frame-dialog id="dialog"></pl-frame-dialog>
+<script type="module">
+import 'shoelace/components/icon/icon.js';
+import 'shoelace/components/icon-button/icon-button.js';
+import 'shoelace/components/button/button.js';
+import 'shoelace/components/input/input.js';
+import 'shoelace/components/select/select.js';
+import 'shoelace/components/option/option.js';
+import 'shoelace/components/dialog/dialog.js';
+import 'shoelace/components/tag/tag.js';
+import 'shoelace/components/alert/alert.js';
+import '/web/js/components/pl-frame-dialog.js';
+
+await customElements.whenDefined('sl-dialog');
+const params = new URLSearchParams(location.search);
+const frame = {
+  frame_id: 7, frame_name: 'Kitchen', collection_id: 1,
+  search_str: params.get('q') ?? 'album:trip',
+  display_order: 'RANDOM', daily_pause_range: null, reset_schedule: null, paired: true,
+};
+document.getElementById('dialog').openEdit(frame, [
+  { collection_id: 1, collection_name: 'Family' },
+  { collection_id: 2, collection_name: 'Work' },
+]);
+window.ready = true;
+</script></body></html>

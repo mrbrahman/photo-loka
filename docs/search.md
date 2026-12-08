@@ -68,6 +68,10 @@ Portrait and Landscape are `raw:"aspectratio < 1"` and `raw:"aspectratio > 1"`.
 is stored sideways still counts as portrait. Items with no dimensions, such as
 audio, match neither.
 
+The frame setup (Admin > Frames) uses the same search box for a frame's query,
+with the same chips and suggestions; there, Enter only turns what you typed
+into chips, and nothing is searched (see [Frames](frames.md)).
+
 The date quick filters are `raw:` terms on `album_date` that use SQLite's
 `date('now', ...)`, so they stay current when saved in a frame or search.
 "Pick dates..." builds a fixed range

@@ -29,6 +29,14 @@ import sheet from "./styles/pl-search-bar.css" with { type: "css" };
 // `query` to the running search, listens for `pl-search` ({ text }) to
 // navigate, and passes the phone row's events to removeChip / editChip /
 // setOp / clearAll.
+//
+// With the `field` attribute it is a form field instead (the frame setup's
+// query): it never searches or fires `pl-search`. Enter turns what is typed
+// into chips, and removing a chip or switching AND / OR just changes the
+// chips. `value` is the query (chips plus anything still typed); it fires
+// `pl-search-change` ({ text }) when the chips change. The chips stay in the
+// box on phones too, and the panel is placed against the screen so a dialog's
+// scrolling body does not clip it. `collectionId` may be 'all'.
 let measureCtx = null; // canvas context for measuring text
 
 class PlSearchBar extends HTMLElement {
@@ -46,6 +54,7 @@ class PlSearchBar extends HTMLElement {
   #suggestions = null;  // { people, places } for #collectionId, or null while not loaded
   #suggestionsAt = 0;   // when they were loaded (ms)
   #loading = null;      // the load in progress
+  #lastChange = null;   // field mode: the chips last reported in pl-search-change
   #input; #panel; #clearBtn; #help; #strip; #before; #after; #mode;
 
   static template = document.createElement('template');
@@ -184,11 +193,20 @@ class PlSearchBar extends HTMLElement {
     }, true);
 
     document.addEventListener('pointerdown', this.#handleOutside);
+    window.addEventListener('scroll', this.#handleReposition, true);
+    window.addEventListener('resize', this.#handleReposition);
   }
 
   disconnectedCallback() {
     document.removeEventListener('pointerdown', this.#handleOutside);
+    window.removeEventListener('scroll', this.#handleReposition, true);
+    window.removeEventListener('resize', this.#handleReposition);
   }
+
+  // Field mode: the panel is placed against the screen, so follow the box.
+  #handleReposition = (e) => {
+    if (this.#open && this.#field && !this.#panel.contains(e?.target)) this.#placePanel();
+  };
 
   // The applied search. Set by the shell on every route change.
   set query(text) {
@@ -202,6 +220,28 @@ class PlSearchBar extends HTMLElement {
 
   get query() {
     return this.#query;
+  }
+
+  // The query as it stands: the chips, anything still typed, and AND / OR.
+  get value() {
+    const typed = tokenize(this.#input?.value || '').filter(t => !isEmptyTerm(t) && !isLogicalToken(t));
+    const terms = this.#items.map(i => i.raw);
+    terms.splice(this.#at, 0, ...typed);
+    return terms.length ? [...terms, ...this.#logical].join(' ') : '';
+  }
+
+  // A form field (see the class comment).
+  get #field() {
+    return this.hasAttribute('field');
+  }
+
+  // Field mode, Enter: what is typed becomes chips.
+  #commitAll() {
+    this.#stage(tokenize(this.#input.value));
+    this.#input.value = '';
+    this.#snapshot = null;
+    this.#syncChips();
+    this.#closePanel();
   }
 
   // The element shown right under the bar when the chips do not fit in it
@@ -223,7 +263,7 @@ class PlSearchBar extends HTMLElement {
   #loadSuggestions() {
     const cid = this.#collectionId;
     if (cid == null) return;
-    const load = this.#loading = getSearchSuggestions(cid)
+    const load = this.#loading = getSearchSuggestions(cid === 'all' ? null : cid)
       .then((s) => {
         if (load !== this.#loading) return; // a newer load (another collection) took over
         this.#suggestions = { people: s.people || [], places: s.places || [] };
@@ -244,6 +284,14 @@ class PlSearchBar extends HTMLElement {
   // On phones the panel is placed under the header (fixed, not under the box,
   // which is narrow there); tell the CSS where that is.
   #placePanel() {
+    if (this.#field) {
+      // Against the screen, under the box and as wide as it.
+      const box = this.shadowRoot.getElementById('box').getBoundingClientRect();
+      this.style.setProperty('--panel-top', `${box.bottom + 6}px`);
+      this.style.setProperty('--panel-left', `${box.left}px`);
+      this.style.setProperty('--panel-width', `${box.width}px`);
+      return;
+    }
     let bottom = this.getBoundingClientRect().bottom + 8;
     // Below the chip row when it is showing.
     if (this.#below?.offsetHeight) bottom = Math.max(bottom, this.#below.getBoundingClientRect().bottom + 6);
@@ -288,6 +336,13 @@ class PlSearchBar extends HTMLElement {
     this.dispatchEvent(new CustomEvent('pl-search-chips', {
       detail: { items: items.map(i => ({ ...i })), op }, bubbles: true, composed: true
     }));
+    if (this.#field) {
+      const chipsText = items.length ? [...items.map(i => i.raw), ...this.#logical].join(' ') : '';
+      if (chipsText !== this.#lastChange) {
+        this.#lastChange = chipsText;
+        this.dispatchEvent(new CustomEvent('pl-search-change', { detail: { text: chipsText }, bubbles: true, composed: true }));
+      }
+    }
     // After layout: keep the text field in view; the phone chip row may have changed height.
     requestAnimationFrame(() => {
       this.#reveal();
@@ -328,7 +383,7 @@ class PlSearchBar extends HTMLElement {
   removeChip(index) {
     const item = this.#items[index];
     if (!item) return;
-    if (item.staged) {
+    if (item.staged || this.#field) {
       this.#items.splice(index, 1);
       if (index < this.#at) this.#at--;
       this.#syncChips();
@@ -339,16 +394,31 @@ class PlSearchBar extends HTMLElement {
 
   // The AND / OR switch of the phone chip row (and the "Any of" chip).
   setOp(op) {
+    if (this.#field) {
+      this.#logical = withLogical([], op);
+      this.#syncChips();
+      if (this.#open) this.#render();
+      return;
+    }
     this.#searchNow(withLogical(this.#items.map(i => i.raw), op));
   }
 
   // The phone chip row's Clear link and the (x) with nothing else to clear.
   clearAll() {
+    if (this.#field) {
+      this.#items = [];
+      this.#at = 0;
+      this.#logical = [];
+      this.#snapshot = null;
+      this.#syncChips();
+      return;
+    }
     this.#searchNow([]);
   }
 
   // Runs a search for exactly these terms ('' when there is nothing to search).
   #searchNow(tokens) {
+    if (this.#field) return;
     const text = tokens.every(isLogicalToken) ? '' : tokens.join(' ');
     this.dispatchEvent(new CustomEvent('pl-search', { detail: { text }, bubbles: true, composed: true }));
   }
@@ -582,6 +652,8 @@ class PlSearchBar extends HTMLElement {
         e.preventDefault();
         if (this.#active >= 0 && opts[this.#active]) {
           opts[this.#active].click();
+        } else if (this.#field) {
+          this.#commitAll();
         } else {
           const typed = tokenize(this.#input.value).filter(t => !isEmptyTerm(t));
           if (typed.length || this.#dirty()) this.#submit(typed);
@@ -594,6 +666,9 @@ class PlSearchBar extends HTMLElement {
         }
         break;
       case 'Escape':
+        // In a dialog (field mode), Escape that closes the panel or undoes an
+        // edit must not also close the dialog.
+        if (this.#field && (this.#open || this.#snapshot)) e.stopPropagation();
         if (this.#snapshot) {
           e.preventDefault();
           this.#cancelEdit();
@@ -612,6 +687,7 @@ class PlSearchBar extends HTMLElement {
 
   // Searches the chips with `tokens` (what was typed) added at the text field.
   #submit(tokens) {
+    if (this.#field) return;
     const typed = tokens.filter(t => !isEmptyTerm(t));
     let logical = this.#logical;
     const terms = [];

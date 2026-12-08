@@ -58,6 +58,8 @@ func openSuggestionsDB(t *testing.T, items []suggestionItem) {
 	}
 }
 
+func ptr(n int64) *int64 { return &n }
+
 func names[T any](list []T, name func(T) string) []string {
 	out := []string{}
 	for _, x := range list {
@@ -81,7 +83,7 @@ func TestGetSuggestions_RecentFirstThenTopUpByTotal(t *testing.T) {
 		{daysAgo: 30, collection: 1, city: "Salem", people: []string{""}}, // unnamed face
 	})
 
-	s, err := GetSuggestions(1)
+	s, err := GetSuggestions(ptr(1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +102,7 @@ func TestGetSuggestions_SampleFaceIsTheMostConfident(t *testing.T) {
 		{daysAgo: 5, collection: 1, people: []string{"Alice"}}, // u000: confidence 0.900
 		{daysAgo: 5, collection: 1, people: []string{"Alice"}}, // u001: confidence 0.899
 	})
-	s, err := GetSuggestions(1)
+	s, err := GetSuggestions(ptr(1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +119,7 @@ func TestGetSuggestions_SkipsOtherCollectionsTrashedAndPrivate(t *testing.T) {
 		{daysAgo: 5, collection: 1, city: "Salem", people: []string{"Carol"}, trashed: true},
 		{daysAgo: 5, collection: 1, city: "Delhi", people: []string{"Dan"}, private: true},
 	})
-	s, err := GetSuggestions(1)
+	s, err := GetSuggestions(ptr(1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +139,7 @@ func TestGetSuggestions_LimitAndEmpty(t *testing.T) {
 	}
 	openSuggestionsDB(t, items)
 
-	s, err := GetSuggestions(1)
+	s, err := GetSuggestions(ptr(1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,11 +148,29 @@ func TestGetSuggestions_LimitAndEmpty(t *testing.T) {
 	}
 
 	// A collection with nothing gives empty lists (not null), for the JSON.
-	s, err = GetSuggestions(9)
+	s, err = GetSuggestions(ptr(9))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s.People == nil || s.Places == nil || len(s.People)+len(s.Places) != 0 {
 		t.Errorf("empty collection: got %+v, want empty lists", s)
+	}
+}
+
+func TestGetSuggestions_AllCollections(t *testing.T) {
+	openSuggestionsDB(t, []suggestionItem{
+		{daysAgo: 5, collection: 1, city: "Pune", people: []string{"Alice"}},
+		{daysAgo: 5, collection: 2, city: "Goa", people: []string{"Bob"}},
+		{daysAgo: 5, collection: 2, city: "Goa", people: []string{"Bob"}},
+	})
+	s, err := GetSuggestions(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := names(s.People, func(p PersonSuggestion) string { return p.Name }); !reflect.DeepEqual(got, []string{"Bob", "Alice"}) {
+		t.Errorf("people = %v, want [Bob Alice]", got)
+	}
+	if got := names(s.Places, func(p PlaceSuggestion) string { return p.Name }); !reflect.DeepEqual(got, []string{"Goa", "Pune"}) {
+		t.Errorf("places = %v, want [Goa Pune]", got)
 	}
 }

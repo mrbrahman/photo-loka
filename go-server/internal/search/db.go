@@ -81,10 +81,11 @@ func aiLookup(term string) ([]string, error) {
 	return uuids, nil
 }
 
-// RunSearch builds and executes a search query, returning either day-grouped or flat results.
-func RunSearch(collectionID *int64, searchStr string, trashed bool, groupByDay bool, orderBy string, dateRange *DateRange) (interface{}, error) {
+// searchWhere builds what a search reads: the WHERE clause for the rows to
+// return (mainWhere), the "picked" CTE when the search asks for random:N
+// ("" otherwise), and the bound args.
+func searchWhere(collectionID *int64, searchStr string, trashed bool, dateRange *DateRange) (mainWhere, picked string, args []interface{}, err error) {
 	var filters []string
-	var args []interface{}
 
 	// Trashed filter
 	trashedVal := 0
@@ -110,7 +111,7 @@ func RunSearch(collectionID *int64, searchStr string, trashed bool, groupByDay b
 	if searchStr != "" {
 		parsedCondition, parsedArgs, n, err := BuildFilter(searchStr, aiLookup)
 		if err != nil {
-			return nil, err
+			return "", "", nil, err
 		}
 		randomN = n
 		if parsedCondition != "" {
@@ -138,8 +139,7 @@ func RunSearch(collectionID *int64, searchStr string, trashed bool, groupByDay b
 	// from the matches (the filters appear only there), and the main query
 	// reads just those rows, so its ordering/grouping is unaffected and the
 	// item JSON is built for N rows only, not for every match.
-	mainWhere := whereClause + " AND mediatype IN ('image', 'video')"
-	picked := ""
+	mainWhere = whereClause + " AND mediatype IN ('image', 'video')"
 	if randomN > 0 {
 		picked = fmt.Sprintf(`picked AS (
 				SELECT rowid AS rid
@@ -150,6 +150,16 @@ func RunSearch(collectionID *int64, searchStr string, trashed bool, groupByDay b
 				LIMIT %d
 			)`, whereClause, randomN)
 		mainWhere = "rowid IN (SELECT rid FROM picked)"
+	}
+
+	return mainWhere, picked, args, nil
+}
+
+// RunSearch builds and executes a search query, returning either day-grouped or flat results.
+func RunSearch(collectionID *int64, searchStr string, trashed bool, groupByDay bool, orderBy string, dateRange *DateRange) (interface{}, error) {
+	mainWhere, picked, args, err := searchWhere(collectionID, searchStr, trashed, dateRange)
+	if err != nil {
+		return nil, err
 	}
 
 	var sqlQuery string
@@ -200,6 +210,56 @@ func RunSearch(collectionID *int64, searchStr string, trashed bool, groupByDay b
 		return scanDayGrouped(rows)
 	}
 	return scanFlat(rows)
+}
+
+// Preview is a search's match count plus its first items (newest first).
+type Preview struct {
+	Total int64             `json:"total"`
+	Items []json.RawMessage `json:"items"`
+}
+
+// PreviewSearch returns how many items a search matches and the first
+// `limit` of them, without building the item JSON for every match. It is for
+// a quick look at a search (the frame setup), not for the gallery.
+func PreviewSearch(collectionID *int64, searchStr string, limit int) (*Preview, error) {
+	mainWhere, picked, args, err := searchWhere(collectionID, searchStr, false, nil)
+	if err != nil {
+		return nil, err
+	}
+	withClause := ""
+	if picked != "" {
+		withClause = "WITH " + picked
+	}
+
+	var total int64
+	countQuery := fmt.Sprintf(`%s SELECT count(*) FROM metadata WHERE %s`, withClause, mainWhere)
+	if err := database.DB.QueryRow(countQuery, args...).Scan(&total); err != nil {
+		return nil, fmt.Errorf("counting search matches: %w", err)
+	}
+
+	itemsQuery := fmt.Sprintf(`
+		%s
+		SELECT %s AS item
+		FROM metadata
+		WHERE %s
+		ORDER BY album_date DESC, coalesce(unixepoch(captured_at), 0) DESC, album_name ASC, filename ASC
+		LIMIT %d
+	`, withClause, itemSelect, mainWhere, limit)
+	rows, err := database.DB.Query(itemsQuery, args...)
+	if err != nil {
+		return nil, fmt.Errorf("executing search preview: %w", err)
+	}
+	defer rows.Close()
+
+	preview := &Preview{Total: total, Items: []json.RawMessage{}}
+	for rows.Next() {
+		var item string
+		if err := rows.Scan(&item); err != nil {
+			return nil, fmt.Errorf("scanning search preview: %w", err)
+		}
+		preview.Items = append(preview.Items, json.RawMessage(item))
+	}
+	return preview, rows.Err()
 }
 
 // scanDayGrouped reads day-grouped query results.
