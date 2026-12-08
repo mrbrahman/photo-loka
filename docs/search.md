@@ -9,11 +9,22 @@ searches all use the same syntax.
 
 You do not need to know the syntax to use the search box in the app.
 
-- Click it to open a panel with quick filters, your recent searches, and a "How search works" help with examples. Recent searches are
-  kept in this browser only. The quick filters are on two lines: dates (Last
-  year, This week in past years, Pick dates...), then 5 stars, Videos,
-  Portrait and Landscape. Nothing in the panel searches by itself: a quick
-  filter, a date range or a help example is added to the box as a chip, and a
+- Click it to open a panel with quick filters, suggested people and places,
+  your recent searches, and a "How search works" help with examples. Recent
+  searches are kept in this browser only. The quick filters are on two lines:
+  dates (Last year, This week in past years, Pick dates...), then 5 stars,
+  Videos, Portrait and Landscape.
+- **People** is a row of faces (the name shows on hover) and **Places** a row
+  of cities, for the collection you are viewing. Each lists up to 20: the ones
+  in photos from the last 2 months (by album date) first, then the ones in the
+  most photos overall, so familiar faces stay on the list. Only named people
+  are shown, and trashed and private items are not counted. The rows scroll
+  sideways (with arrows on wider screens). Picking a face adds a
+  `people:"Name"` chip, shown as the face, and picking a place adds
+  `location:"City"`. Typing `people:` or `location:` suggests from the same
+  lists.
+- Nothing in the panel searches by itself: a quick filter, a person, a
+  place, a date range or a help example is added to the box as a chip, and a
   recent search replaces the chips in the box (Escape brings back the ones you
   had). Press Enter to search.
 - Start typing a key (`al`) to get field suggestions, and `type:` or

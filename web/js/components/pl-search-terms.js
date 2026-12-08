@@ -29,6 +29,12 @@ class PlSearchTerms extends HTMLElement {
     this.shadowRoot.adoptedStyleSheets = [sheet];
     this.shadowRoot.addEventListener('click', this.#handleClick);
     this.shadowRoot.addEventListener('sl-remove', this.#handleRemove);
+    // A face that fails to load shows a person icon instead.
+    this.shadowRoot.addEventListener('error', (e) => {
+      if (e.target.tagName === 'IMG' && e.target.closest('sl-tag.face')) {
+        e.target.replaceWith(Object.assign(document.createElement('sl-icon'), { name: 'person' }));
+      }
+    }, true);
   }
 
   set items(items) {
@@ -79,6 +85,15 @@ class PlSearchTerms extends HTMLElement {
     }
 
     const chips = parsed.map((p, i) => {
+      // A suggested person shows as just their face; the name is in the tooltip.
+      if (p.face && !p.error) {
+        return /* html */ `
+          <sl-tag pill removable size="medium" variant="neutral" class="face" data-i="${i}"
+                  data-raw="${escapeHtml(p.raw)}" aria-label="${escapeHtml(p.value)}"
+                  title="${escapeHtml(p.value + ' (click to edit)')}">
+            <img src="${escapeHtml(p.face)}" alt="${escapeHtml(p.value)}">
+          </sl-tag>`;
+      }
       const variant = p.error ? 'danger' : 'neutral';
       const keyPart = p.kind === 'field' && p.key && p.label === p.value
         ? `<span class="k">${escapeHtml(p.key)}</span> ` : '';

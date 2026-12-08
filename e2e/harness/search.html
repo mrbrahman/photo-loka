@@ -68,6 +68,8 @@ terms.addEventListener('pl-search-op', (e) => bar.setOp(e.detail.op));
 terms.addEventListener('pl-search-clear', () => bar.clearAll());
 
 // After the listeners, as in the shell (which wires them up before any route).
+// The tests answer /api/getSearchSuggestions themselves (see page.route).
+bar.collectionId = 1;
 bar.query = new URLSearchParams(location.search).get('q') || '';
 
 window.ready = true;

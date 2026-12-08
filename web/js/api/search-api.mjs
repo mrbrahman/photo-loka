@@ -45,3 +45,11 @@ export async function getGpsCoordinates(collectionId) {
   if (!res.ok) throw await res.json().catch(() => ({ error: { message: `${res.status} ${res.statusText}` } }));
   return await res.json();
 }
+
+// People (with a sample face) and places to suggest in the search box.
+// Returns { people: [{ name, uuid, cluster_id }], places: [{ name }] }.
+export async function getSearchSuggestions(collectionId) {
+  let res = await authenticatedFetch(`/api/getSearchSuggestions?collection_id=${encodeURIComponent(collectionId)}`);
+  if (!res.ok) throw await res.json().catch(() => ({ error: { message: `${res.status} ${res.statusText}` } }));
+  return await res.json();
+}

@@ -21,6 +21,7 @@ func RegisterRoutes(rg *gin.RouterGroup) {
 	rg.GET("/searchForExistingAlbums", searchForExistingAlbums)
 	rg.POST("/searchByGpsCoordinates", searchByGpsCoordinates)
 	rg.GET("/getTrashedItems", getTrashedItems)
+	rg.GET("/getSearchSuggestions", getSearchSuggestions)
 }
 
 // getTimeline returns the items for the 12 months ending on the required
@@ -276,4 +277,26 @@ func getTrashedItems(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, results)
+}
+
+// getSearchSuggestions returns the people and places for the search box's
+// suggestions panel. GET /getSearchSuggestions?collection_id=N
+func getSearchSuggestions(c *gin.Context) {
+	cid, err := strconv.ParseInt(c.Query("collection_id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": gin.H{"message": "collection_id is required", "code": "VALIDATION_ERROR"},
+		})
+		return
+	}
+
+	suggestions, err := GetSuggestions(cid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": gin.H{"message": err.Error(), "code": "INTERNAL_ERROR"},
+		})
+		return
+	}
+
+	c.JSON(http.StatusOK, suggestions)
 }

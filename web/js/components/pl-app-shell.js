@@ -667,7 +667,9 @@ class PlAppShell extends HTMLElement {
   // Tells the search bar which search is running ('' = none). The bar then
   // tells the chip row under the header (shown on phones only) what to show.
   #setSearchText(text) {
-    this.shadowRoot.getElementById('nav-search-box').query = text || '';
+    const bar = this.shadowRoot.getElementById('nav-search-box');
+    bar.collectionId = this.#state.collection_id; // its people and places suggestions
+    bar.query = text || '';
   }
 
   // --- Progress Bar ---

@@ -35,7 +35,8 @@ Packages, grouped by role.
 - `collections`: collection CRUD and validation (paths, patterns, intake).
 - `albums`: album search and rename (renames the folder on disk).
 - `items`: per-item actions (rating, description, rename, move, trash and restore, private).
-- `search`: key:value query parser and FTS5 query runner. See
+- `search`: key:value query parser and FTS5 query runner, plus the people
+  and places suggested in the search box. See
   [search](../search.md).
 - `media`: serves originals and thumbnails; reads EXIF; makes thumbnails and
   compressed video.

@@ -86,6 +86,23 @@ function formatDay(ymd) {
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
+// --- Faces for people chips ---
+//
+// The search box loads a face thumbnail for each suggested person. A
+// people: chip for one of them shows the face instead of the name.
+
+const personFaces = new Map(); // lowercase name -> thumbnail url
+
+export function faceThumbnailUrl(uuid, clusterId) {
+  return `/api/getFaceThumbnail?uuid=${encodeURIComponent(uuid)}&cluster_id=${encodeURIComponent(clusterId)}`;
+}
+
+// people: [{ name, uuid, cluster_id }]
+export function setPersonFaces(people) {
+  personFaces.clear();
+  for (const p of people || []) personFaces.set(p.name.toLowerCase(), faceThumbnailUrl(p.uuid, p.cluster_id));
+}
+
 // --- Tokens ---
 
 // Splits on spaces outside double quotes, like the server, but keeps the
@@ -227,7 +244,8 @@ export function parseToken(raw) {
     case 'type':
       return { ...base, kind: 'field', icon: value.toLowerCase().startsWith('v') ? 'camera-video' : 'image' };
     case 'people':
-      return { ...base, kind: 'field', icon: 'person' };
+      // `face` (a thumbnail url) when it is one of the suggested people
+      return { ...base, kind: 'field', icon: 'person', face: personFaces.get(value.toLowerCase()) || '' };
     case 'camera':
     case 'make':
       return { ...base, kind: 'field', icon: 'camera' };

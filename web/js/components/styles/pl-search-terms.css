@@ -23,6 +23,29 @@ sl-tag {
   cursor: pointer;
 }
 
+/* A suggested person: just their face, as a round picture. */
+sl-tag.face::part(base) {
+  padding-left: 2px;
+}
+
+sl-tag.face img {
+  display: block;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+:host([inline]) sl-tag.face img {
+  width: 22px;
+  height: 22px;
+}
+
+/* (:host([inline]) outranks .face, so repeat the padding for the box.) */
+:host([inline]) sl-tag.face::part(base) {
+  padding-left: 2px;
+}
+
 /* Quiet outlined pill. Only a problem term gets colour. */
 sl-tag::part(base) {
   height: 28px;

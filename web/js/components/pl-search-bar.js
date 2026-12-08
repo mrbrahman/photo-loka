@@ -1,15 +1,17 @@
 import {
   KEYS, PRESETS, tokenize, parseToken, partialToken, quoteIfNeeded, buildRangeTerm,
   keyWantsQuotes, splitCommitted, isEmptyTerm, getLogical, withLogical, isLogicalToken,
-  loadRecents, saveRecent, removeRecent, clearRecents
+  loadRecents, saveRecent, removeRecent, clearRecents, setPersonFaces, faceThumbnailUrl
 } from '../search-query.mjs';
+import { getSearchSuggestions } from '../api/search-api.mjs';
 import { escapeHtml, localDateString } from '../utils.mjs';
 import './pl-search-terms.js';
 import sheet from "./styles/pl-search-bar.css" with { type: "css" };
 
 // The search box in the header. Focusing it drops a panel below with
 // suggestions: key autocomplete while typing, and quick filters, recent
-// searches and a help link when the box is empty. On a phone the panel is a
+// searches and a help link when the box is empty, plus rows of suggested
+// people (faces) and places for the collection (set by the shell). On a phone the panel is a
 // card under the header (below the chip row), as wide as the screen allows.
 //
 // The terms of the search are shown as chips inside the box, and the text field
@@ -40,6 +42,10 @@ class PlSearchBar extends HTMLElement {
   #active = -1;         // index of the keyboard-highlighted option
   #datesOpen = false;   // the inline date range picker is showing
   #below = null;        // element under the bar (the phone chip row), set by the shell
+  #collectionId = null; // the collection the suggestions are for, set by the shell
+  #suggestions = null;  // { people, places } for #collectionId, or null while not loaded
+  #suggestionsAt = 0;   // when they were loaded (ms)
+  #loading = null;      // the load in progress
   #input; #panel; #clearBtn; #help; #strip; #before; #after; #mode;
 
   static template = document.createElement('template');
@@ -159,6 +165,24 @@ class PlSearchBar extends HTMLElement {
     });
     this.#panel.addEventListener('click', this.#handlePanelClick);
 
+    // Suggestion rows scroll sideways: a mouse wheel scrolls them sideways too,
+    // and their arrows and faded edges follow the scroll position.
+    this.#panel.addEventListener('wheel', (e) => {
+      const track = e.target.closest?.('.track');
+      if (!track || e.deltaX || track.scrollWidth <= track.clientWidth) return;
+      e.preventDefault();
+      track.scrollLeft += e.deltaY;
+    }, { passive: false });
+    this.#panel.addEventListener('scroll', (e) => {
+      if (e.target.classList?.contains('track')) this.#updateRows();
+    }, true);
+    // A face thumbnail that fails to load shows a person icon instead.
+    this.#panel.addEventListener('error', (e) => {
+      if (e.target.tagName === 'IMG' && e.target.closest('.face')) {
+        e.target.replaceWith(Object.assign(document.createElement('sl-icon'), { name: 'person' }));
+      }
+    }, true);
+
     document.addEventListener('pointerdown', this.#handleOutside);
   }
 
@@ -184,6 +208,37 @@ class PlSearchBar extends HTMLElement {
   // (phones). The phone panel starts below it, not over it.
   set belowElement(el) {
     this.#below = el;
+  }
+
+  // The collection being viewed: the people and places suggested are its own.
+  set collectionId(id) {
+    if (id == null || String(id) === String(this.#collectionId)) return;
+    this.#collectionId = id;
+    this.#suggestions = null;
+    this.#loadSuggestions();
+  }
+
+  // Loads the suggested people and places. They are reloaded when the panel
+  // opens if they are more than a few minutes old.
+  #loadSuggestions() {
+    const cid = this.#collectionId;
+    if (cid == null) return;
+    const load = this.#loading = getSearchSuggestions(cid)
+      .then((s) => {
+        if (load !== this.#loading) return; // a newer load (another collection) took over
+        this.#suggestions = { people: s.people || [], places: s.places || [] };
+        this.#suggestionsAt = Date.now();
+        setPersonFaces(this.#suggestions.people);
+        this.#syncChips(); // people chips can now show faces
+        if (this.#open) this.#render();
+      })
+      .catch(() => {
+        // Not fatal: the panel just has no people or places rows.
+        if (load === this.#loading) this.#suggestions = { people: [], places: [] };
+      })
+      .finally(() => {
+        if (load === this.#loading) this.#loading = null;
+      });
   }
 
   // On phones the panel is placed under the header (fixed, not under the box,
@@ -303,9 +358,13 @@ class PlSearchBar extends HTMLElement {
   #openPanel = () => {
     if (this.#open) return;
     this.#open = true;
+    if (!this.#loading && this.#suggestions && Date.now() - this.#suggestionsAt > 5 * 60 * 1000) {
+      this.#loadSuggestions();
+    }
     this.#input.setAttribute('aria-expanded', 'true');
     this.#render();
     this.#panel.hidden = false;
+    this.#updateRows(); // the rows could not be measured while the panel was hidden
   };
 
   #closePanel() {
@@ -606,9 +665,67 @@ class PlSearchBar extends HTMLElement {
           <sl-icon name="question-circle"></sl-icon> How search works
         </button>
       </div>`;
+    // Re-rendering would scroll the suggestion rows back to the start.
+    const scrolled = Object.fromEntries([...this.#panel.querySelectorAll('.row-scroll')]
+      .map(r => [r.dataset.row, r.querySelector('.track').scrollLeft]));
     this.#panel.innerHTML = html;
+    for (const r of this.#panel.querySelectorAll('.row-scroll')) {
+      r.querySelector('.track').scrollLeft = scrolled[r.dataset.row] || 0;
+    }
+    this.#updateRows();
+    requestAnimationFrame(() => this.#updateRows()); // again once laid out
     this.#options().forEach((o, i) => { if (!o.id) o.id = `opt-${i}`; });
     this.#active = -1;
+  }
+
+  // Shows each suggestion row's arrows (and edge fades) only where there is
+  // more to scroll to.
+  #updateRows() {
+    for (const row of this.#panel.querySelectorAll('.row-scroll')) {
+      const t = row.querySelector('.track');
+      row.toggleAttribute('more-before', t.scrollLeft > 1);
+      row.toggleAttribute('more-after', t.scrollLeft + t.clientWidth < t.scrollWidth - 1);
+    }
+  }
+
+  // A sideways-scrolling row of suggestions, with arrows at both ends.
+  #scrollRow(name, label, items) {
+    if (!items.length) return '';
+    return /* html */ `
+      <div class="sec">${label}</div>
+      <div class="row-scroll" data-row="${name}">
+        <button type="button" class="arrow prev" data-act="scroll-row" data-dir="-1" aria-label="Scroll left" tabindex="-1">
+          <sl-icon name="chevron-left"></sl-icon>
+        </button>
+        <div class="track">${items.join('')}</div>
+        <button type="button" class="arrow next" data-act="scroll-row" data-dir="1" aria-label="Scroll right" tabindex="-1">
+          <sl-icon name="chevron-right"></sl-icon>
+        </button>
+      </div>`;
+  }
+
+  #personTerm(p) {
+    return `people:${quoteIfNeeded(p.name)}`;
+  }
+
+  #placeTerm(p) {
+    return `location:${quoteIfNeeded(p.name)}`;
+  }
+
+  // A face button (no name: the name is in the tooltip).
+  #faceButton(p, act = 'add') {
+    return /* html */ `
+      <button type="button" class="opt face" role="option" data-act="${act}"
+              data-val="${escapeHtml(this.#personTerm(p))}" title="${escapeHtml(p.name)}" aria-label="${escapeHtml(p.name)}">
+        <img loading="lazy" alt="" src="${escapeHtml(faceThumbnailUrl(p.uuid, p.cluster_id))}">
+      </button>`;
+  }
+
+  #placeButton(p, act = 'add') {
+    return /* html */ `
+      <button type="button" class="opt chip" role="option" data-act="${act}" data-val="${escapeHtml(this.#placeTerm(p))}">
+        <sl-icon name="geo-alt"></sl-icon>${escapeHtml(p.name)}
+      </button>`;
   }
 
   #renderKeys(partial) {
@@ -638,9 +755,26 @@ class PlSearchBar extends HTMLElement {
     let html = `<div class="note"><b>${escapeHtml(def.name)}:</b> ${escapeHtml(def.hint)}. Press Enter to search.</div>`;
     const values = (def.values || []).filter(v => v.startsWith(typed));
     html += values.map(v => /* html */ `
-      <div class="opt row" role="option" data-act="value" data-val="${escapeHtml(def.name + ':' + v)}">
+      <div class="opt row" role="option" data-act="value" data-val="${escapeHtml(`${def.name}:${quoteIfNeeded(v)}`)}">
         <span class="key">${escapeHtml(def.name)}:</span><span>${escapeHtml(v)}</span>
       </div>`).join('');
+
+    // People and places: the suggested ones whose name (or a word of it) starts
+    // with what is typed.
+    const matches = (name) => !typed || name.toLowerCase().split(/\s+/).concat(name.toLowerCase())
+      .some(w => w.startsWith(typed));
+    if (def.name === 'people') {
+      html += (this.#suggestions?.people || []).filter(p => matches(p.name)).map(p => /* html */ `
+        <div class="opt row" role="option" data-act="value" data-val="${escapeHtml(this.#personTerm(p))}">
+          <span class="face small"><img loading="lazy" alt="" src="${escapeHtml(faceThumbnailUrl(p.uuid, p.cluster_id))}"></span>
+          <span>${escapeHtml(p.name)}</span>
+        </div>`).join('');
+    } else if (def.name === 'location') {
+      html += (this.#suggestions?.places || []).filter(p => matches(p.name)).map(p => /* html */ `
+        <div class="opt row" role="option" data-act="value" data-val="${escapeHtml(this.#placeTerm(p))}">
+          <sl-icon name="geo-alt"></sl-icon><span>${escapeHtml(p.name)}</span>
+        </div>`).join('');
+    }
     return html;
   }
 
@@ -685,6 +819,9 @@ class PlSearchBar extends HTMLElement {
       ${dates}
       <div class="chips" data-group="item">${presets('item')}</div>`;
 
+    html += this.#scrollRow('people', 'People', (this.#suggestions?.people || []).map(p => this.#faceButton(p)));
+    html += this.#scrollRow('places', 'Places', (this.#suggestions?.places || []).map(p => this.#placeButton(p)));
+
     const recents = loadRecents();
     if (recents.length) {
       html += /* html */ `<div class="sec">Recent <button type="button" class="link" data-act="clear-recents">Clear</button></div>`;
@@ -714,8 +851,16 @@ class PlSearchBar extends HTMLElement {
         else this.#replacePartial(`${val}:`);
         break;
       case 'value':
-        this.#replacePartial(`${quoteIfNeeded(val)} `);
+        this.#replacePartial(`${val} `);
         break;
+      case 'add':
+        this.#addFromPanel([val]);
+        break;
+      case 'scroll-row': {
+        const track = el.closest('.row-scroll').querySelector('.track');
+        track.scrollBy({ left: Number(el.dataset.dir) * track.clientWidth * 0.8, behavior: 'smooth' });
+        break;
+      }
       case 'preset':
         this.#addFromPanel([val]);
         break;

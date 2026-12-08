@@ -305,6 +305,122 @@
   color: var(--text-icon);
 }
 
+/* --- Suggestion rows (people, places): one line that scrolls sideways --- */
+
+.row-scroll {
+  position: relative;
+  padding: 4px 16px 10px;
+}
+
+.track {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.track::-webkit-scrollbar {
+  display: none;
+}
+
+.track > * {
+  flex: 0 0 auto;
+}
+
+/* Fade the edge where there is more to scroll to. */
+.row-scroll[more-after] .track {
+  mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+}
+
+.row-scroll[more-before] .track {
+  mask-image: linear-gradient(to right, transparent, #000 32px);
+}
+
+.row-scroll[more-before][more-after] .track {
+  mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+}
+
+/* Arrows, shown only where there is more to see. Phones swipe instead. */
+.arrow {
+  display: none;
+  position: absolute;
+  top: 50%;
+  transform: translateY(calc(-50% - 3px));
+  z-index: 1;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border-input);
+  border-radius: 50%;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  box-shadow: 0 1px 3px var(--shadow-light);
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+}
+
+.arrow:hover {
+  color: var(--text-primary);
+}
+
+.arrow.prev {
+  left: 8px;
+}
+
+.arrow.next {
+  right: 8px;
+}
+
+.row-scroll[more-before] .arrow.prev,
+.row-scroll[more-after] .arrow.next {
+  display: inline-flex;
+}
+
+@media (max-width: 640px) {
+  .row-scroll .arrow {
+    display: none !important;
+  }
+}
+
+/* A face: a round picture, no name (the name is in the tooltip). */
+.face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  background: var(--bg-surface-alt);
+  color: var(--text-icon);
+  font-size: 1.2rem;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.face img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.face:hover,
+.face.active {
+  border-color: #66b3ff;
+}
+
+/* The small face in a people: value suggestion. */
+.face.small {
+  width: 24px;
+  height: 24px;
+  border-width: 0;
+  font-size: 0.9rem;
+  cursor: inherit;
+}
+
 .dates {
   display: flex;
   flex-wrap: wrap;
