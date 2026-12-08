@@ -139,7 +139,8 @@ Rules going forward:
   `docs/development.md`). They test real web components in a harness page, not
   the user's running server, and must never use the user's data or credentials.
 - After changing a web component that has tests (today: the search box,
-  `pl-search-bar` / `pl-search-terms` / `search-query.mjs`), run `npm test` in
+  `pl-search-bar` / `pl-search-terms` / `search-query.mjs`, and the frame
+  dialog `pl-frame-dialog`), run `npm test` in
   `e2e/` before reporting the work as done. Fix failures, or say which fail and
   why.
 - When adding or changing behavior of such a component, add or update tests in
