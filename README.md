@@ -86,7 +86,7 @@ This system turns any web browser into a centrally managed digital photo frame.
 * No device lock-in.
 
 
-All you do is open `http://<server-ip>/frame.html` on the device, then approve the pairing request in Admin > Frames. Each frame is driven by a search query, a reset schedule and a daily pause range.
+All you do is open `http://<server-ip>/frame.html` on the device, press Request access, then approve the request in Admin > Frames. Each frame is driven by a search query, a reset schedule and a daily pause range.
 
 ![Frame Setup](web/assets/frame-setup.png)
 

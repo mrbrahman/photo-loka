@@ -40,6 +40,7 @@ func RegisterPublicRoutes(rg *gin.RouterGroup) {
 		paired.GET("/getPrev", getPrev)
 		paired.GET("/events", events)
 
+		frame.GET("/pair/status", pairStatus)
 		frame.POST("/pair/request", pairRequestHandler)
 		frame.GET("/pair/events", pairEvents)
 		frame.POST("/pair/claim", pairClaim)
@@ -256,6 +257,30 @@ func setPairCookie(c *gin.Context, id string) {
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 	})
+}
+
+// pairStatus tells an unpaired-or-paired browser where it stands, without
+// starting anything: {status: "paired"} if it holds a valid token,
+// {status: "pending"|"approved", code} if it has a pairing request waiting, else
+// {status: "none"}. The frame page calls it on load and shows a "Request
+// access" button for "none": a request (and the admins' notification) is made
+// only when someone presses the button (see pairRequestHandler).
+// GET /frame/pair/status
+func pairStatus(c *gin.Context) {
+	if _, ok := FrameFromRequest(c); ok {
+		c.JSON(http.StatusOK, gin.H{"status": "paired"})
+		return
+	}
+	id, _ := c.Cookie(pairCookieName)
+	if req, approved, ok := LookupRequest(id); ok {
+		status := "pending"
+		if approved {
+			status = "approved"
+		}
+		c.JSON(http.StatusOK, gin.H{"status": status, "code": req.Code})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "none"})
 }
 
 // pairRequestHandler starts (or resumes) a pairing request for this browser.

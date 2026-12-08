@@ -368,3 +368,85 @@ func TestConnectedEvent(t *testing.T) {
 		t.Errorf("payload = %+v, want app 4.51.0 and version %q", p, serverVersion)
 	}
 }
+
+// pair/status reports where a browser stands without creating a request, so
+// opening the frame page never notifies the admins; only POST pair/request does.
+func TestHTTP_PairStatusStartsNothing(t *testing.T) {
+	sent := setup(t)
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	RegisterPublicRoutes(&r.RouterGroup)
+
+	do := func(method, path string, cookies ...*http.Cookie) (int, map[string]string, *httptest.ResponseRecorder) {
+		req := httptest.NewRequest(method, path, nil)
+		req.RemoteAddr = "10.0.0.5:4000"
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		var body map[string]string
+		_ = json.Unmarshal(w.Body.Bytes(), &body)
+		return w.Code, body, w
+	}
+	cookieOf := func(w *httptest.ResponseRecorder, name string) *http.Cookie {
+		for _, c := range w.Result().Cookies() {
+			if c.Name == name {
+				return c
+			}
+		}
+		return nil
+	}
+
+	// A browser that never asked: "none", and checking it again changes nothing.
+	for i := 0; i < 3; i++ {
+		if code, body, w := do("GET", "/frame/pair/status"); code != 200 || body["status"] != "none" || cookieOf(w, pairCookieName) != nil {
+			t.Fatalf("status for a new browser = %d %v", code, body)
+		}
+	}
+	if len(*sent) != 0 || len(ListRequests()) != 0 {
+		t.Fatalf("status created a request: %d notifications, %d requests", len(*sent), len(ListRequests()))
+	}
+
+	// A stale or unknown pair cookie is also "none".
+	if _, body, _ := do("GET", "/frame/pair/status", &http.Cookie{Name: pairCookieName, Value: "nope"}); body["status"] != "none" {
+		t.Errorf("unknown pair cookie: %v", body)
+	}
+
+	// Pressing the button (POST) creates the request; status then shows its code.
+	_, posted, w := do("POST", "/frame/pair/request")
+	pairID := cookieOf(w, pairCookieName)
+	if posted["status"] != "pending" || pairID == nil || len(*sent) != 1 {
+		t.Fatalf("POST pair/request = %v, cookie %v, %d notifications", posted, pairID, len(*sent))
+	}
+	_, body, _ := do("GET", "/frame/pair/status", pairID)
+	if body["status"] != "pending" || body["code"] != posted["code"] {
+		t.Errorf("status with a pending request = %v, want pending and code %q", body, posted["code"])
+	}
+	if len(*sent) != 1 {
+		t.Errorf("status notified again: %d notifications", len(*sent))
+	}
+
+	// Approved and claimed: "paired" with the token cookie.
+	if _, err := ApproveRequest(pairID.Value, nil, newCfg("f")); err != nil {
+		t.Fatal(err)
+	}
+	if _, body, _ := do("GET", "/frame/pair/status", pairID); body["status"] != "approved" {
+		t.Errorf("approved request: %v", body)
+	}
+	_, _, w = do("POST", "/frame/pair/claim", pairID)
+	tok := cookieOf(w, tokenCookieName)
+	if _, body, _ := do("GET", "/frame/pair/status", tok); body["status"] != "paired" {
+		t.Errorf("with a token: %v", body)
+	}
+
+	// A rejected request is gone: back to "none".
+	_, _, w = do("POST", "/frame/pair/request")
+	second := cookieOf(w, pairCookieName)
+	if err := RejectRequest(second.Value); err != nil {
+		t.Fatal(err)
+	}
+	if _, body, _ := do("GET", "/frame/pair/status", second); body["status"] != "none" {
+		t.Errorf("rejected request: %v", body)
+	}
+}

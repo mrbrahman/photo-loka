@@ -4,7 +4,7 @@ Any device with a browser can be a frame. This page covers pairing, settings and
 browser behaviour. For the overview see the [README](../README.md).
 
 
-All that you do is open `http://<server-ip>/frame.html` in the device's browser. It shows a pairing code, and every admin with notifications enabled gets a push notification. Open Admin > Frames, check that the code matches the one on the frame, and approve the request.
+All that you do is open `http://<server-ip>/frame.html` in the device's browser and press **Request access** (Enter, Space or a TV remote's select key work too: the button is focused). The frame then shows a pairing code, and every admin with notifications enabled gets a push notification. Open Admin > Frames, check that the code matches the one on the frame, and approve the request. Merely opening the page asks for nothing and notifies nobody.
 
 ![Frame Setup](../web/assets/frame-setup.png)
 
@@ -21,7 +21,7 @@ When approving, you either create a new frame or attach the request to an existi
 
 Below the settings, a preview follows the query and collection as you change
 them: how many items match and a row of the first 30 (newest first).
-The frame then starts by itself. Photos dissolve into each other and slowly zoom and drift while they are shown (not if the device asks for reduced motion). A paired frame is identified by a secret token kept in the browser (an HttpOnly cookie), not by its IP address. In Admin > Frames you can see whether each frame is online, pause or resume it, edit it, or unpair it (the device goes back to showing a pairing code and its settings are kept). Deleting a frame also unpairs it.
+The frame then starts by itself. Photos dissolve into each other and slowly zoom and drift while they are shown (not if the device asks for reduced motion). A paired frame is identified by a secret token kept in the browser (an HttpOnly cookie), not by its IP address. In Admin > Frames you can see whether each frame is online, pause or resume it, edit it, or unpair it (the device goes back to its Request access screen and its settings are kept). Deleting a frame also unpairs it. An unpaired device asks again only when someone presses the button.
 
 **Fullscreen and installing as an app:** over HTTPS you can install the frame page as its own app (for example "Add to Home screen" or "Install" in Chrome on Android). The installed app opens fullscreen with no interaction. In a plain browser tab, a click, or an Enter or Space key press (a TV remote's select button counts), switches to fullscreen; leave it with Esc or Back, and the next click brings it back, so to stay out of fullscreen do not click the page. In fullscreen the mouse pointer hides after a few idle seconds. iPhone Safari has no page fullscreen, so install it from the Share menu there instead. Use a device that has only the frame installed: where the main app is already installed, Chrome on Android sees the frame page as inside the main app (its scope covers the whole site) and says the app is already installed. If one device needs both, serve the frame from a separate hostname (for example `frame.example.com` pointing at the same server), which makes it a separate site.
 
@@ -29,6 +29,8 @@ The frame then starts by itself. Photos dissolve into each other and slowly zoom
 
 **Keeping the screen on:** the frame page asks the browser to keep the screen awake while it is showing photos. Browsers only allow this on a secure origin (HTTPS or `localhost`). Over plain `http://<server-ip>` the request is silently ignored, so a phone or tablet may turn its screen off after its normal timeout. Either serve the app over HTTPS, or raise or disable the device's own screen timeout.
 
-Frames paired before this change (identified by IP) keep their settings but show as "Not paired": open `/frame.html` on each device and attach its request to the existing frame.
+**Kiosks (a Raspberry Pi or similar):** pair once while a keyboard or mouse is attached, for example when you test the URL after setting it up, and then disconnect it. The token is kept in the browser's cookies, so the frame comes back by itself after a reboot, as long as the browser profile keeps cookies. A throwaway profile (incognito, a profile on a RAM disk, "clear data on exit") loses the token on every boot and shows the button each time, so use a normal profile. A keyboard or mouse is needed again only if the cookies are cleared or you unpair or delete the frame and want it paired again.
+
+Frames paired before this change (identified by IP) keep their settings but show as "Not paired": open `/frame.html` on each device, press Request access, and attach its request to the existing frame.
 
 Traditional frames are static and manual. This is dynamic, automated, and server-controlled.

@@ -5,12 +5,20 @@
 // CDN): slides are plain DOM built by frame-slide.mjs.
 //
 // Lifecycle (the `mode` variable):
-//   starting -> start() asks the server for pairing (POST /frame/pair/request).
-//     - the browser already holds a valid token cookie -> startSlideshow()
-//     - otherwise the server returns a code; mode 'pairing': the code is shown
-//       and listenForApproval() waits on /frame/pair/events until an admin
-//       approves it (Admin > Frames), then claimPairing() makes the server set
-//       the token cookie and startSlideshow() runs.
+//   starting -> start() asks the server where this browser stands
+//     (GET /frame/pair/status), which starts nothing:
+//     - it already holds a valid token cookie -> startSlideshow()
+//     - it has a pairing request waiting (e.g. after a reload) -> mode
+//       'pairing': the request's code is shown
+//     - neither -> mode 'pairing': a "Request access" button is shown. Only
+//       pressing it asks for pairing (POST /frame/pair/request), which
+//       notifies the admins; merely opening the page, being unpaired or
+//       deleted never does. A kiosk has its pairing done once at setup, while
+//       a keyboard is attached; its token cookie then lasts.
+//     In 'pairing' with a code, listenForApproval() waits on
+//     /frame/pair/events until an admin approves it (Admin > Frames); then
+//     claimPairing() makes the server set the token cookie and
+//     startSlideshow() runs. A rejected request goes back to the button.
 //   running -> loop() fetches the next item (GET /frame/getNext) and shows it;
 //     /frame/events delivers pause, resume and unpaired. goUnpaired() tears the
 //     slideshow down and returns to pairing when the server stops recognising
@@ -27,7 +35,7 @@
 // The rest of the file, in order: fullscreen on a gesture, hiding the mouse
 // pointer, the pairing screen, the slideshow loop, and the page lifecycle
 // handlers.
-import { getNextFrameItem, requestPairing, claimPairing } from './api/frame-api.mjs';
+import { getNextFrameItem, getPairingStatus, requestPairing, claimPairing } from './api/frame-api.mjs';
 import { createFrameSlide, attachSlide, startSlide, disposeSlide } from './frame-slide.mjs';
 
 const IMAGE_DISPLAY_DURATION = 7000;
@@ -329,7 +337,11 @@ function clearError() {
 
 // --- Pairing ---
 
-function showPairing(code, note) {
+// What the frame shows while waiting for an admin to approve its request.
+const WAIT_NOTE = 'Approve this frame in Photo-Loka under Admin > Frames. The code above should match.';
+
+// The full-screen pairing screen, emptied and given its title.
+function pairingScreen() {
   if (!pairingEl) {
     pairingEl = document.createElement('div');
     pairingEl.style.cssText = 'position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.5rem; background: black; color: white; font-family: sans-serif; text-align: center; z-index: 10000;';
@@ -341,18 +353,60 @@ function showPairing(code, note) {
   title.style.cssText = 'font-size: 2rem; opacity: 0.8;';
   title.textContent = 'Pair this frame';
   pairingEl.appendChild(title);
+  return pairingEl;
+}
+
+function addPairingNote(screen, note) {
+  const noteEl = document.createElement('div');
+  noteEl.style.cssText = 'font-size: 1.25rem; opacity: 0.7; max-width: 80vw;';
+  noteEl.textContent = note;
+  screen.appendChild(noteEl);
+}
+
+// The pairing code (when there is one) and a note.
+function showPairing(code, note) {
+  const screen = pairingScreen();
 
   if (code) {
     const codeEl = document.createElement('div');
     codeEl.style.cssText = 'font-size: 6rem; font-weight: bold; letter-spacing: 0.3em; font-family: monospace;';
     codeEl.textContent = code;
-    pairingEl.appendChild(codeEl);
+    screen.appendChild(codeEl);
   }
 
-  const noteEl = document.createElement('div');
-  noteEl.style.cssText = 'font-size: 1.25rem; opacity: 0.7; max-width: 80vw;';
-  noteEl.textContent = note;
-  pairingEl.appendChild(noteEl);
+  addPairingNote(screen, note);
+}
+
+// The screen of a browser that is not paired and has no request waiting: a note
+// and a "Request access" button. Pressing it makes the request and notifies the
+// admins. The button takes focus, so Enter, Space or a TV remote's select key
+// works without a pointer.
+function showRequestAccess(note) {
+  const screen = pairingScreen();
+  addPairingNote(screen, note);
+
+  const button = document.createElement('button');
+  button.textContent = 'Request access';
+  button.style.cssText = 'font-size: 1.75rem; padding: 0.9rem 2.5rem; border-radius: 12px; border: 2px solid white; background: white; color: black; cursor: pointer;';
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    button.textContent = 'Requesting...';
+    try {
+      const res = await requestPairing();
+      if (res.status === 'paired') {
+        startSlideshow();
+        return;
+      }
+      showPairing(res.code, WAIT_NOTE);
+      listenForApproval();
+    } catch (err) {
+      showRequestAccess(err.busy
+        ? 'Too many pairing requests right now. Try again in a few minutes.'
+        : 'Cannot reach the server. Try again.');
+    }
+  });
+  screen.appendChild(button);
+  button.focus();
 }
 
 function hidePairing() {
@@ -365,9 +419,10 @@ function closePairEvents() {
   pairEvents = null;
 }
 
-// Entry point, also the way back after the frame is unpaired. Asks the server
-// for pairing; a browser that already holds a valid token goes straight to the
-// slideshow.
+// Entry point, also the way back after the frame is unpaired. Finds out where
+// this browser stands (which starts nothing): a browser that holds a valid token
+// goes straight to the slideshow, one with a request waiting shows its code, and
+// any other shows the "Request access" button.
 async function start() {
   clearTimeout(retryTimer);
   closePairEvents();
@@ -375,22 +430,21 @@ async function start() {
 
   let res;
   try {
-    res = await requestPairing();
+    res = await getPairingStatus();
   } catch (err) {
-    showPairing(null, err.busy
-      ? 'Too many pairing requests right now. Retrying...'
-      : 'Cannot reach the server. Retrying...');
-    retryTimer = setTimeout(start, err.busy ? 30000 : 5000);
+    showPairing(null, 'Cannot reach the server. Retrying...');
+    retryTimer = setTimeout(start, 5000);
     return;
   }
 
   if (res.status === 'paired') {
     startSlideshow();
-    return;
+  } else if (res.status === 'none') {
+    showRequestAccess('Press the button to ask the admin for access.');
+  } else {
+    showPairing(res.code, WAIT_NOTE);
+    listenForApproval();
   }
-
-  showPairing(res.code, 'Approve this frame in Photo-Loka under Admin > Frames. The code above should match.');
-  listenForApproval();
 }
 
 // Waits for the admin's decision on this browser's request. The request stays
@@ -415,7 +469,7 @@ function listenForApproval() {
       }
     } else if (type === 'rejected') {
       closePairEvents();
-      showPairing(null, 'The pairing request was rejected. Reload this page to try again.');
+      showRequestAccess('The request was rejected. You can ask again.');
     }
   };
 
@@ -528,7 +582,7 @@ function setupSSE() {
 async function reconnectSSE() {
   if (mode !== 'running') return;
   try {
-    const res = await requestPairing();
+    const res = await getPairingStatus();
     if (res.status !== 'paired') {
       goUnpaired();
       return;

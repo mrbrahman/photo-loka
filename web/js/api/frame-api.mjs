@@ -22,11 +22,24 @@ export async function getNextFrameItem() {
   return output;
 }
 
-// Asks to be paired (or resumes this browser's pending request, keeping its
-// code). Resolves {status: 'paired'} when the browser already holds a valid
-// token, else {status: 'pending'|'approved', code}. Rejects with {busy: true}
-// when the server is not accepting requests right now, or with an Error when
+// Where this browser stands in pairing, without starting anything: {status:
+// 'paired'} (it holds a valid token), {status: 'pending'|'approved', code} (a
+// request of its own is waiting) or {status: 'none'}. Rejects with an Error when
 // the server cannot be reached.
+export async function getPairingStatus() {
+  const res = await fetch('/frame/pair/status');
+  if (!res.ok) {
+    throw new Error(`Server error: ${res.status}`);
+  }
+  return res.json();
+}
+
+// Asks to be paired: creates a request and notifies the admins (or resumes this
+// browser's pending request, keeping its code). Only called when the person at
+// the frame presses "Request access". Resolves {status: 'paired'} when the
+// browser already holds a valid token, else {status: 'pending'|'approved',
+// code}. Rejects with {busy: true} when the server is not accepting requests
+// right now, or with an Error when the server cannot be reached.
 export async function requestPairing() {
   const res = await fetch('/frame/pair/request', { method: 'POST' });
   if (res.status === 429) {

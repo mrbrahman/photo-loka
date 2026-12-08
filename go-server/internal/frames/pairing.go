@@ -189,6 +189,24 @@ func CreateRequest(ip, userAgent, existingID string) (req PendingRequest, approv
 	return view, false, true, nil
 }
 
+// LookupRequest returns the pending request with the given id, if there is one.
+// It never creates a request, so it is safe to call for a browser that has not
+// asked for pairing.
+func LookupRequest(id string) (req PendingRequest, approved, ok bool) {
+	pairMu.Lock()
+	pruned := pruneLocked(time.Now())
+	r, found := pending[id]
+	if found && id != "" {
+		req, approved, ok = viewLocked(r), r.approved, true
+	}
+	pairMu.Unlock()
+
+	if pruned {
+		publishAdmin(adminEventRequests)
+	}
+	return req, approved, ok
+}
+
 // viewLocked builds the admin view of r. Caller holds pairMu.
 func viewLocked(r *pairRequest) PendingRequest {
 	return PendingRequest{
