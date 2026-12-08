@@ -26,7 +26,8 @@ You do not need to know the syntax to use the search box in the app.
 - Nothing in the panel searches by itself: a quick filter, a person, a
   place, a date range or a help example is added to the box as a chip, and a
   recent search replaces the chips in the box (Escape brings back the ones you
-  had). Press Enter to search.
+  had). Press Enter to search, or the arrow button that shows at the end of
+  the box while something is waiting to be searched.
 - Start typing a key (`al`) to get field suggestions, and `type:` or
   `rating:` to get value suggestions. Use Up/Down and Enter, or click.
   Picking a key such as `album` puts `album:""` in the box with the cursor

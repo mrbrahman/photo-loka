@@ -55,7 +55,7 @@ class PlSearchBar extends HTMLElement {
   #suggestionsAt = 0;   // when they were loaded (ms)
   #loading = null;      // the load in progress
   #lastChange = null;   // field mode: the chips last reported in pl-search-change
-  #input; #panel; #clearBtn; #help; #strip; #before; #after; #mode;
+  #input; #panel; #clearBtn; #goBtn; #help; #strip; #before; #after; #mode;
 
   static template = document.createElement('template');
   static {
@@ -72,6 +72,9 @@ class PlSearchBar extends HTMLElement {
                  spellcheck="false">
           <pl-search-terms id="after" inline></pl-search-terms>
         </div>
+        <button type="button" id="go" aria-label="Search" title="Search (Enter)" hidden>
+          <sl-icon name="arrow-right"></sl-icon>
+        </button>
         <sl-icon-button id="clear" name="x-lg" label="Clear" hidden></sl-icon-button>
       </div>
       <div id="panel" role="listbox" hidden></div>
@@ -100,6 +103,7 @@ class PlSearchBar extends HTMLElement {
     this.#input = root.getElementById('input');
     this.#panel = root.getElementById('panel');
     this.#clearBtn = root.getElementById('clear');
+    this.#goBtn = root.getElementById('go');
     this.#help = root.getElementById('help');
     this.#strip = root.getElementById('strip');
     this.#before = root.getElementById('before');
@@ -115,6 +119,8 @@ class PlSearchBar extends HTMLElement {
     this.#input.addEventListener('input', this.#handleInput);
     this.#input.addEventListener('beforeinput', this.#handleBeforeInput);
     this.#input.addEventListener('keydown', this.#handleKeydown);
+
+    this.#goBtn.addEventListener('click', () => this.#search());
 
     // (x) clears the last thing: what is typed, else the staged chips, else
     // puts back a chip taken out to edit, else the whole search.
@@ -455,6 +461,20 @@ class PlSearchBar extends HTMLElement {
   #syncClear() {
     this.#clearBtn.hidden = !this.#input.value && !this.#items.some(i => i.staged)
       && !this.#snapshot && !this.#query;
+    // The search (arrow) button shows only while something is waiting to be
+    // searched. A form field (field mode) never searches, so it has none.
+    this.#goBtn.hidden = this.#field || !(this.#typedTerms().length || this.#dirty());
+  }
+
+  // What is typed, as terms (empty ones such as album:"" left out).
+  #typedTerms() {
+    return tokenize(this.#input.value).filter(t => !isEmptyTerm(t));
+  }
+
+  // Enter, or the search button: searches the chips plus what is typed.
+  #search() {
+    const typed = this.#typedTerms();
+    if (typed.length || this.#dirty()) this.#submit(typed);
   }
 
   // A space outside quotes finishes a term: move the finished terms out of the
@@ -655,8 +675,7 @@ class PlSearchBar extends HTMLElement {
         } else if (this.#field) {
           this.#commitAll();
         } else {
-          const typed = tokenize(this.#input.value).filter(t => !isEmptyTerm(t));
-          if (typed.length || this.#dirty()) this.#submit(typed);
+          this.#search();
         }
         break;
       case 'Backspace':

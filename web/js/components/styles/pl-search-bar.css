@@ -97,6 +97,36 @@
   flex: 0 0 auto;
 }
 
+/* The search button: shown only while something is waiting to be searched. */
+#go {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--brand-blue-start);
+  color: #fff;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+
+#go:hover {
+  filter: brightness(1.1);
+}
+
+#go:focus-visible {
+  outline: 2px solid var(--brand-blue-end);
+  outline-offset: 2px;
+}
+
+#go[hidden] {
+  display: none;
+}
+
 /* sl-icon-button sets its own display, which beats the hidden attribute. */
 #clear[hidden] {
   display: none;

@@ -403,6 +403,54 @@ test.describe('editing the chips of the running search', () => {
   });
 });
 
+test.describe('the search button', () => {
+  const GO = 'pl-search-bar #go';
+
+  test('is hidden while nothing is waiting to be searched', async ({ page }) => {
+    await open(page, 'album:trip');
+    await expect(page.locator(GO)).toBeHidden();
+    await page.locator(INPUT).click();
+    await expect(page.locator(GO)).toBeHidden();
+  });
+
+  test('shows for typed text and searches like Enter', async ({ page }) => {
+    await open(page, 'album:trip');
+    await type(page, 'beach');
+    await expect(page.locator(GO)).toBeVisible();
+    await page.locator(GO).click();
+    expect(await searches(page)).toEqual(['album:trip beach']);
+    await expect(page.locator(GO)).toBeHidden();
+  });
+
+  test('shows for new chips, such as a quick filter', async ({ page }) => {
+    await open(page);
+    await page.locator(INPUT).click();
+    await page.locator('pl-search-bar .chip[data-act=preset]', { hasText: 'Videos' }).click();
+    await expect(page.locator(GO)).toBeVisible();
+    await page.locator(GO).click();
+    expect(await searches(page)).toEqual(['type:video']);
+  });
+
+  test('shows when a chip is taken out to edit, or AND/OR changes', async ({ page }) => {
+    await open(page, 'album:trip beach');
+    await page.locator(CHIPS).first().click({ position: { x: 25, y: 10 } });
+    await expect(page.locator(GO)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator(GO)).toBeHidden();
+
+    await page.locator(INPUT).click();
+    await page.locator('pl-search-bar .match [data-val=OR]').click();
+    await expect(page.locator(GO)).toBeVisible();
+  });
+
+  test('an empty quoted term alone does not count', async ({ page }) => {
+    await open(page);
+    await type(page, 'album:');   // becomes album:""
+    await expect(page.locator(INPUT)).toHaveValue('album:""');
+    await expect(page.locator(GO)).toBeHidden();
+  });
+});
+
 test.describe('AND / OR', () => {
   const MATCH = 'pl-search-bar .match';
   const modeChip = (page) => page.locator('pl-search-bar #mode');

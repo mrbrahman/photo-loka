@@ -91,6 +91,14 @@ test.describe('the query field', () => {
     await expect.poll(() => urls).toContain('');
   });
 
+  test('has no search button (it never searches)', async ({ page }) => {
+    await mockApi(page);
+    await open(page, 'album:trip');
+    await page.locator(INPUT).click();
+    await page.keyboard.type('beach');
+    await expect(page.locator(`${FIELD} #go`)).toBeHidden();
+  });
+
   test('Escape closes the suggestions but not the dialog', async ({ page }) => {
     await mockApi(page);
     await open(page);
