@@ -446,7 +446,10 @@ func unpairFrame(c *gin.Context) {
 }
 
 // adminEvents streams change signals ({"type":"requests"|"frames"}) for the
-// admin Frames page, which refetches on each one.
+// admin Frames page, which refetches on each one, and {"type":"current",
+// "frame_id", "uuid", "album", "date"} when an online frame is handed its next
+// photo, which the page uses to update that frame's thumbnail and caption in
+// place.
 // GET /frameEvents
 func adminEvents(c *gin.Context) {
 	ch, unsubscribe := subscribeAdmin()
@@ -468,8 +471,8 @@ func adminEvents(c *gin.Context) {
 				return
 			}
 			c.Writer.Flush()
-		case kind := <-ch:
-			if _, err := io.WriteString(c.Writer, fmt.Sprintf("data: {\"type\":\"%s\"}\n\n", kind)); err != nil {
+		case payload := <-ch:
+			if _, err := io.WriteString(c.Writer, "data: "+payload+"\n\n"); err != nil {
 				return
 			}
 			c.Writer.Flush()

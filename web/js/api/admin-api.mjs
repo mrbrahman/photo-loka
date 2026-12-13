@@ -137,8 +137,10 @@ export async function rejectFrameRequest(requestId) {
   if (!res.ok) return throwError(res);
 }
 
-// Change signals ({type: 'requests' | 'frames'}) for the Frames page, which
-// refetches on each one. Authenticated by the refreshToken cookie, like the
+// Events for the Frames page: change signals ({type: 'requests' | 'frames'}),
+// which make it refetch, and {type: 'current', frame_id, uuid} when an online
+// frame is handed its next photo ({frame_id, uuid, album, date}), which updates
+// that card's thumbnail and caption. Authenticated by the refreshToken cookie, like the
 // pipeline stream.
 export function openFrameEvents() {
   return new EventSource('/api/admin/frameEvents');

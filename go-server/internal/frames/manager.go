@@ -1,6 +1,7 @@
 package frames
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -45,6 +46,7 @@ type ManualPauseState struct {
 type FrameState struct {
 	Items       []interface{} // playlist: the frame's search results, in display order
 	CurrIdx     int           // position of the item last returned; -1 before the first
+	Current     Photo         // the item last returned (zero before the first): what the frame is showing, give or take a moment
 	AutoPause   PauseState
 	ManualPause ManualPauseState
 	LastSeen    time.Time // last request from the frame's browser (zero = never since startup)
@@ -155,6 +157,11 @@ func GetAllFrames() ([]map[string]interface{}, error) {
 		}
 
 		if state, ok := frameStates[frame.FrameID]; ok {
+			// The photo an online frame is showing; the admin page shows it as a
+			// thumbnail and keeps it current from the admin event stream.
+			if online[frame.FrameID] && state.Current.UUID != "" {
+				item["current"] = state.Current
+			}
 			if !state.LastSeen.IsZero() {
 				item["lastSeen"] = state.LastSeen.Format(time.RFC3339)
 			}
@@ -356,8 +363,11 @@ func GetNextItem(frameID int64) (interface{}, error) {
 	// Advance index (wrap around)
 	state.CurrIdx = (state.CurrIdx + 1) % len(state.Items)
 	item := state.Items[state.CurrIdx]
+	state.Current = photoOf(item)
+	current := state.Current
 	framesMu.Unlock()
 
+	publishCurrent(frameID, current)
 	return item, nil
 }
 
@@ -388,8 +398,11 @@ func GetPrevItem(frameID int64) (interface{}, error) {
 		state.CurrIdx = len(state.Items) - 1
 	}
 	item := state.Items[state.CurrIdx]
+	state.Current = photoOf(item)
+	current := state.Current
 	framesMu.Unlock()
 
+	publishCurrent(frameID, current)
 	return item, nil
 }
 
@@ -433,12 +446,41 @@ func SetAutoPause(frameID int64, paused bool) error {
 	return nil
 }
 
+// Photo identifies a playlist item for the admin page: which photo a frame is
+// showing, and the album it is from.
+type Photo struct {
+	UUID  string `json:"uuid"`
+	Album string `json:"album"`
+	Date  string `json:"date"` // album date, YYYY-MM-DD
+}
+
+// photoOf reads a playlist item's identity from its JSON (the shape built by
+// search's itemSelect). It returns the zero Photo if the item has none.
+func photoOf(item interface{}) Photo {
+	r, ok := item.(search.FlatResult)
+	if !ok {
+		return Photo{}
+	}
+	var v struct {
+		AlbumName string `json:"albumName"`
+		AlbumDate string `json:"albumDate"`
+		Data      struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(r.Item, &v) != nil || v.Data.ID == "" {
+		return Photo{}
+	}
+	return Photo{UUID: v.Data.ID, Album: v.AlbumName, Date: v.AlbumDate}
+}
+
 // clearItems empties the frame's playlist.
 func clearItems(frameID int64) {
 	framesMu.Lock()
 	if state, ok := frameStates[frameID]; ok {
 		state.Items = make([]interface{}, 0)
 		state.CurrIdx = -1
+		state.Current = Photo{}
 	}
 	framesMu.Unlock()
 }
@@ -477,6 +519,7 @@ func ReloadItemsForFrame(frame *Frame) error {
 	if state, ok := frameStates[frame.FrameID]; ok {
 		state.Items = items
 		state.CurrIdx = -1
+		state.Current = Photo{}
 	}
 	framesMu.Unlock()
 

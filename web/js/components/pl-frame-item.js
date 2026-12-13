@@ -1,4 +1,5 @@
 import { notify, showConfirmDialog, escapeHtml, timeAgo } from '../utils.mjs';
+import { formatDayHeader } from '../album-path.mjs';
 import { deleteFrame, pauseFrame, resumeFrame, unpairFrame } from '../api/admin-api.mjs';
 
 import sheet from "./styles/pl-frame-item.css" with { type: "css" };
@@ -10,6 +11,8 @@ import sheet from "./styles/pl-frame-item.css" with { type: "css" };
 class PlFrameItem extends HTMLElement {
   #data = {};
   #collectionName = '';
+  #shownId = null;   // photo whose thumbnail is on the tile
+  #wantedId = null;  // photo whose thumbnail is being loaded for the tile
 
   static template = document.createElement('template');
   static {
@@ -17,14 +20,15 @@ class PlFrameItem extends HTMLElement {
     `
       <div class="card">
         <div class="main">
-          <div class="title-row">
-            <span class="title" id="title"></span>
+          <div class="title" id="title"></div>
+          <div class="badges">
             <sl-badge id="state-badge" pill></sl-badge>
             <sl-badge id="conn-badge" pill></sl-badge>
           </div>
           <div class="meta" id="collection"></div>
           <div class="meta mono" id="search"></div>
           <div class="meta" id="seen"></div>
+          <div class="meta" id="showing"></div>
         </div>
         <div class="actions">
           <sl-icon-button id="pause-btn" name="pause-circle" label="Pause" title="Pause"></sl-icon-button>
@@ -32,6 +36,13 @@ class PlFrameItem extends HTMLElement {
           <sl-icon-button id="edit-btn" name="pencil" label="Edit" title="Edit"></sl-icon-button>
           <sl-icon-button id="unpair-btn" name="link-45deg" label="Unpair" title="Unpair"></sl-icon-button>
           <sl-icon-button id="delete-btn" name="trash" label="Delete" title="Delete" class="danger"></sl-icon-button>
+        </div>
+        <div class="screen">
+          <div class="tile" id="tile">
+            <img id="tile-img" alt="" hidden>
+            <sl-icon id="tile-icon" name="image"></sl-icon>
+          </div>
+          <div class="caption" id="caption"></div>
         </div>
       </div>
     `;
@@ -110,6 +121,71 @@ class PlFrameItem extends HTMLElement {
     this.#el('pause-btn').hidden = !d.paired || manual || auto;
     this.#el('resume-btn').hidden = !manual;
     this.#el('unpair-btn').hidden = !d.paired;
+
+    this.#updateTile();
+  }
+
+  // Called with each new photo of this frame ({uuid, album, date}), from the
+  // admin event stream.
+  setCurrent(photo) {
+    if (!this.#data.paired) return;
+    this.#data.current = photo;
+    this.#updateTile();
+  }
+
+  // The tile is a small "screen": the photo the frame is showing, captioned
+  // "Now showing", or a dark screen with an icon and a caption saying why there
+  // is no photo. The server sends `current` only for frames that are online.
+  #updateTile() {
+    const d = this.#data;
+    const photo = d.paired ? d.current : null;
+
+    let icon = 'image', caption = 'Waiting';
+    if (!d.paired) { icon = 'link-45deg'; caption = 'Not paired'; }
+    else if (photo) { caption = 'Now showing'; }
+    else if (!d.online) { icon = 'power'; caption = 'Offline'; }
+    this.#el('caption').textContent = caption;
+    this.#el('tile-icon').name = icon;
+
+    // Where the photo is from, in the details.
+    const showing = this.#el('showing');
+    const when = photo?.date ? formatDayHeader(photo.date) : '';
+    showing.textContent = [photo?.album, when].filter(Boolean).join(' \u00b7 ');
+    showing.hidden = !showing.textContent;
+
+    this.#showThumbnail(photo?.uuid);
+  }
+
+  // Shows the thumbnail of the photo with this uuid on the tile, or the dark
+  // screen for none. A new photo is loaded in the background and swapped in when
+  // it is ready, so the tile never goes blank between photos.
+  #showThumbnail(uuid) {
+    const img = this.#el('tile-img');
+    const icon = this.#el('tile-icon');
+    this.#wantedId = uuid || null;
+
+    if (!uuid) {
+      img.hidden = true;
+      img.removeAttribute('src');
+      icon.hidden = false;
+      this.#shownId = null;
+      return;
+    }
+    if (uuid === this.#shownId) return;
+
+    // 250 px (the next size up from 100) keeps the 80 px tile sharp on
+    // high-density screens.
+    const url = `/api/getThumbnail?uuid=${encodeURIComponent(uuid)}&height=250`;
+    const probe = new Image();
+    probe.onload = () => {
+      if (this.#wantedId !== uuid) return; // a newer photo (or none) took over
+      img.src = url;
+      img.hidden = false;
+      icon.hidden = true;
+      this.#shownId = uuid;
+    };
+    // A thumbnail that fails to load leaves the tile as it was.
+    probe.src = url;
   }
 
   #changed() {

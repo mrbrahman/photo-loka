@@ -12,6 +12,7 @@ import sheet from "./styles/pl-frame-manager.css" with { type: "css" };
 // approving a pairing request (an unpaired browser opens /frame.html).
 class PlFrameManager extends HTMLElement {
   #frames = [];
+  #cards = new Map(); // frame_id -> its pl-frame-item, so events can patch one card
   #requests = [];
   #collections = [];
   #events = null;
@@ -53,8 +54,12 @@ class PlFrameManager extends HTMLElement {
     this.#loadCollections();
     this.#load();
     this.#openEvents();
-    // Keep relative times ("2 minutes ago") fresh without refetching.
-    this.#tickTimer = setInterval(() => this.#render(), 60000);
+    // Keep relative times ("2 minutes ago") fresh without refetching. The cards
+    // are refreshed in place: rebuilding them would reload every thumbnail.
+    this.#tickTimer = setInterval(() => {
+      this.#renderRequests();
+      this.#cards.forEach(card => card.refresh());
+    }, 60000);
   }
 
   disconnectedCallback() {
@@ -95,8 +100,26 @@ class PlFrameManager extends HTMLElement {
       if (opened) this.#scheduleLoad();
       opened = true;
     };
-    es.onmessage = () => this.#scheduleLoad();
+    es.onmessage = (e) => {
+      let event = null;
+      try { event = JSON.parse(e.data); } catch (err) { /* treat as a plain signal */ }
+      if (event?.type === 'current') {
+        this.#onCurrent(event);
+      } else {
+        this.#scheduleLoad();
+      }
+    };
     this.#events = es;
+  }
+
+  // An online frame was handed its next photo: update that card's thumbnail in
+  // place (no refetch) and keep the stored data in step, so a later re-render
+  // does not show an older photo.
+  #onCurrent({ frame_id, uuid, album, date }) {
+    const photo = { uuid, album, date };
+    const frame = this.#frames.find(f => f.frame_id === frame_id);
+    if (frame) frame.current = photo;
+    this.#cards.get(frame_id)?.setCurrent(photo);
   }
 
   // Coalesces bursts of signals (e.g. a pause that fires two) into one fetch.
@@ -155,12 +178,14 @@ class PlFrameManager extends HTMLElement {
     const list = this.#el('frames-list');
     list.innerHTML = '';
 
+    this.#cards.clear();
     const names = new Map(this.#collections.map(c => [c.collection_id, c.collection_name]));
     for (const frame of this.#frames) {
       const item = document.createElement('pl-frame-item');
       item.data = frame;
       item.collectionName = frame.collection_id ? (names.get(frame.collection_id) || '') : '';
       list.appendChild(item);
+      this.#cards.set(frame.frame_id, item);
     }
 
     const empty = this.#el('empty');
