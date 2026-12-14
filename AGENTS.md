@@ -193,20 +193,38 @@ Rules going forward:
 
 - Committing and pushing are never implicit. Do NOT run `git add`, `git commit` or `git push` unless the user explicitly asks in that message (they may ask for a commit, or for commit + push). A request for one does not cover the other. Otherwise, prepare and describe the changes and leave the commit to the user.
 - When asked for a commit message:
-  * Start with the scope prefix indicating what changed: `web:`, `go-server:` or combined (e.g. `g-server+web:`). Tests are part of the change they test: browser tests under `e2e/` go with `web:`
-  * Use `go-server:` for any change under `go-server/` (the Go backend, which is what is current). The bare `server:` prefix referred to the retired Note.js `server/` and shot no longer be used
-  * After the prefix, capitalize the first word and state which component/module the change is in (e.g. `In pl-album-name,`)
-  * Follow this with a short summary (imperative mood)
+  * Use Conventional Commits: `type(scope): Summary`.
+  * **Type** is one of: `feat` (a new user-visible capability), `fix` (a bug
+    fix), `perf` (speed or memory), `refactor` (no behavior change), `docs`
+    (documentation only: `docs/`, `README.md`), `test` (tests only), `build`
+    (`build.sh`, packaging, dependencies), `ci` (`.github/`), `chore`
+    (anything else), `style` (formatting only), `revert`. Choose by the effect,
+    not by the file: a fix in `build.sh` that makes a feature work from a
+    release build is a `fix`. If a commit mixes types, use the most significant
+    one (a `feat` with its docs and tests is a `feat`).
+  * **Scope** is `web`, `go-server`, or `go-server,web` for both. Use
+    `go-server` for any change under `go-server/` (the bare `server` referred
+    to the retired Node.js `server/` and must not be used). Tests are part of
+    the change they test: browser tests under `e2e/` go with `web`, and a commit
+    that only changes tests is `test(web)`. `docs` and `ci` commits take no
+    scope. Changes to agentic config files (e.g. `AGENTS.md`) are
+    `chore(agents)`: the scope refers to the file being changed, not to whether
+    an agent made the change. Code changes an agent makes use their normal scope.
+  * A **breaking change** (for example one that makes users redo a setup step,
+    like re-pairing frames) gets `!` after the scope, e.g.
+    `feat(go-server,web)!: ...`, and a `BREAKING CHANGE: ...` line at the end of
+    the body.
+  * Commits from before this convention keep their old prefixes (`web:`,
+    `go-server:`, `go-server+web:`, `agents:`); do not rewrite them.
+  * After the colon, capitalize the first word, and name the component or
+    module when that helps (e.g. `In pl-album-name, ...`)
+  * The summary is short and in the imperative mood, without a trailing period
   * Use the body for details if needed
   * Keep it short. Prefer single summary line; only add a brief body when it genuinely aids understanding. Avoid long, exhaustive bullet lists of every touched file -- summarize the change, not the diff
   * Hard-wrap the body at 72 columns, as in earlier commits (check
     `git log` if unsure). Never write the body as one long line. When
     committing with `git commit -m`, pass the wrapped paragraph with real
     newlines (e.g. a `$'...'` string or a second `-m` containing line breaks)
-  * For changes to agentic config files (e.g. `AGENTS.md`), use `agents:` as
-    the prefix. This refers to the file being changed, not to whether an agent
-    made the change -- code changes an agent makes still use their normal scope
-    prefix (`go-server:`, `web:`, etc.)
 
 ## Releasing
 
@@ -229,7 +247,8 @@ release when the tag appears on GitHub.
      `build.sh`). If files were added at the top level of `web/` since the last
      release, check that `build.sh` copies them.
 2. **Version.** Propose the next one: minor bump by default, patch if the
-   commits are only fixes, ask if unsure. Wait for the user to confirm.
+   commits are only `fix` / `perf` ones (no `feat`, no breaking change), ask if
+   unsure. Wait for the user to confirm.
 3. **Release notes**, from `git log <last-tag>..HEAD`:
    - Strictly what a user can see or do: features, visible improvements, and
      fixes for bugs a user could notice. Leave out everything internal: code
@@ -239,16 +258,19 @@ release when the tag appears on GitHub.
    - One short sentence on the main theme, then one or two short bullets for
      the main features only, at a high level. No category headings ("New",
      "Fixed" and so on): it should be a quick read.
-   - Group related work (even across commits, `go-server:` and `web:`) under
+   - Group related work (even across commits, `go-server` and `web`) under
      one feature, and do not list its parts. Leave out smaller improvements and
      fixes unless they are the main change of the release.
    - Example (v0.47.0), a theme line and two bullets:
      `A friendlier search bar.` / `New search bar with chips and suggestions` /
      `AI search: ai:"phrase" combines with other filters, and ai+ matches plain
      words by AI`.
-   - Reword for readability and drop scope prefixes.
-   - Exclude changes to `AGENTS.md` and other agent config (`agents:`
-     commits): they are not app features. Also skip other chore commits.
+   - Reword for readability and drop the type and scope.
+   - Start from the `feat` commits and the `fix` or `perf` commits that a user
+     can notice. Skip `docs`, `test`, `build`, `ci`, `chore` (including
+     `chore(agents)`), `refactor` and `style`: they are not app features.
+   - Commits from before the Conventional Commits format have no type; judge
+     them by what they do, and skip the `agents:` ones.
 4. **Publish.** Show the notes, then run without asking again:
    - `gh release create vX.Y.Z --target <HEAD sha> --title vX.Y.Z --notes-file <tmpfile>`
      (this creates the tag on GitHub, which starts the CI build)
