@@ -131,6 +131,7 @@ func runMigrations() error {
 		{version: 19, filename: "migrations/019-face-suggestions-config.sql"},
 		{version: 20, filename: "migrations/020-user-management.sql"},
 		{version: 21, filename: "migrations/021-frame-pairing.sql"},
+		{version: 22, filename: "migrations/022-frame-manual-pause.sql"},
 	}
 
 	for _, m := range migrations {

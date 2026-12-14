@@ -32,12 +32,18 @@ type Frame struct {
 	// is not paired. Never serialized. PairedAt is when the token was issued.
 	TokenHash *string `json:"-"`
 	PairedAt  *string `json:"-"`
+
+	// ManualPause is how an admin paused the frame, so a pause survives a
+	// restart: nil (not paused), "manual" (until resumed) or "schedule" (until
+	// the end of the daily pause range). Never serialized: the admin API shows
+	// the live state (manualPause) instead.
+	ManualPause *string `json:"-"`
 }
 
 // frameColumns is the column list shared by the SELECTs below; scanFrame reads
 // it in the same order.
 const frameColumns = `frame_id, frame_name, collection_id, search_str,
-	display_order, daily_pause_range, reset_schedule, token_hash, paired_at`
+	display_order, daily_pause_range, reset_schedule, token_hash, paired_at, manual_pause`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
@@ -52,6 +58,7 @@ func scanFrame(r rowScanner, f *Frame) error {
 		&f.ResetSchedule,
 		&f.TokenHash,
 		&f.PairedAt,
+		&f.ManualPause,
 	)
 }
 
@@ -123,6 +130,27 @@ func GetByID(frameID int64) (*Frame, error) {
 	}
 
 	return frame, nil
+}
+
+// Values of frames.manual_pause.
+const (
+	manualPauseUntilResumed  = "manual"
+	manualPauseUntilSchedule = "schedule"
+)
+
+// setManualPause stores (or, with nil, clears) how an admin paused the frame.
+func setManualPause(frameID int64, mode *string) error {
+	result, err := database.DB.Exec(
+		`UPDATE frames SET manual_pause = ? WHERE frame_id = ?`, mode, frameID)
+	if err != nil {
+		return fmt.Errorf("updating manual pause for frame %d: %w", frameID, err)
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return fmt.Errorf("checking rows affected: %w", err)
+	} else if n == 0 {
+		return fmt.Errorf("frame %d not found", frameID)
+	}
+	return nil
 }
 
 // setToken stores (or, with a nil hash, clears) the frame's token hash and

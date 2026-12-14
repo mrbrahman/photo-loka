@@ -28,8 +28,9 @@ type ManualPauseState struct {
 	ResumeAtSchedule *bool `json:"resumeAtSchedule"`
 }
 
-// FrameState holds the in-memory runtime state for a single frame. It is not
-// persisted: a restart rebuilds it from the DB (LoadAllFrames).
+// FrameState holds the in-memory runtime state for a single frame. Of it only
+// the manual pause is stored (see below); a restart rebuilds the rest from the
+// DB and the clock (LoadAllFrames).
 //
 // The playlist and the position in it live here, on the server, not in the
 // browser. Whichever browser holds the frame's token advances the same
@@ -42,7 +43,9 @@ type ManualPauseState struct {
 //     start of the range and clear it at the end (SetAutoPause).
 //   - ManualPause is set by an admin (PauseFrame). With ResumeAtSchedule it is
 //     cleared together with AutoPause at the end of the daily range;
-//     otherwise only an admin's ResumeFrame clears it.
+//     otherwise only an admin's ResumeFrame clears it. It is also stored
+//     (frames.manual_pause) so that it survives a restart; LoadAllFrames
+//     restores it (see restoreManualPause).
 type FrameState struct {
 	Items       []interface{} // playlist: the frame's search results, in display order
 	CurrIdx     int           // position of the item last returned; -1 before the first
@@ -82,17 +85,30 @@ func LoadAllFrames() error {
 	framesMu.Lock()
 	frameStates = make(map[int64]*FrameState, len(dbFrames))
 	tokenIndex = make(map[string]int64, len(dbFrames))
+	var ended []int64 // "until the schedule" pauses whose time passed while down
 	for i := range dbFrames {
 		f := &dbFrames[i]
-		frameStates[f.FrameID] = &FrameState{
+		state := &FrameState{
 			Items:   make([]interface{}, 0),
 			CurrIdx: -1,
 		}
+		pause, expired := restoreManualPause(f)
+		state.ManualPause = pause
+		if expired {
+			ended = append(ended, f.FrameID)
+		}
+		frameStates[f.FrameID] = state
 		if f.TokenHash != nil {
 			tokenIndex[*f.TokenHash] = f.FrameID
 		}
 	}
 	framesMu.Unlock()
+
+	for _, id := range ended {
+		if err := setManualPause(id, nil); err != nil {
+			frLogger().Warn("failed to clear an ended pause", "frame_id", id, "error", err)
+		}
+	}
 
 	for i := range dbFrames {
 		frame := &dbFrames[i]
@@ -122,6 +138,29 @@ func LoadAllFrames() error {
 
 	frLogger().Info("all frames loaded", "count", len(dbFrames))
 	return nil
+}
+
+// restoreManualPause rebuilds a frame's manual pause from its stored value. A
+// pause set to end with the daily range (manualPauseUntilSchedule) is over, and
+// reported as expired so its stored value is cleared, when the daily range is
+// not in effect now: its end passed while the server was down, or the range was
+// removed.
+func restoreManualPause(f *Frame) (state ManualPauseState, expired bool) {
+	if f.ManualPause == nil {
+		return ManualPauseState{}, false
+	}
+	switch *f.ManualPause {
+	case manualPauseUntilResumed:
+		resume := false
+		return ManualPauseState{Paused: true, ResumeAtSchedule: &resume}, false
+	case manualPauseUntilSchedule:
+		if f.DailyPauseRange != nil && *f.DailyPauseRange != "" && isInPauseWindow(*f.DailyPauseRange) {
+			resume := true
+			return ManualPauseState{Paused: true, ResumeAtSchedule: &resume}, false
+		}
+		return ManualPauseState{}, true
+	}
+	return ManualPauseState{}, false
 }
 
 // GetAllFrames returns all DB frames merged with their in-memory state.
@@ -228,13 +267,30 @@ func UpdateFrame(frameID int64, frame *Frame) error {
 	// time are kept: editing a frame must not un-pause it or forget that it is
 	// online.
 	framesMu.Lock()
-	if _, ok := frameStates[frameID]; !ok {
-		frameStates[frameID] = &FrameState{
+	state, ok := frameStates[frameID]
+	if !ok {
+		state = &FrameState{
 			Items:   make([]interface{}, 0),
 			CurrIdx: -1,
 		}
+		frameStates[frameID] = state
+	}
+	// A pause set to end with the daily range has nothing to end it once the
+	// range is removed: it becomes a plain manual pause.
+	pauseBecameManual := false
+	if mp := &state.ManualPause; mp.Paused && mp.ResumeAtSchedule != nil && *mp.ResumeAtSchedule &&
+		(frame.DailyPauseRange == nil || *frame.DailyPauseRange == "") {
+		resume := false
+		mp.ResumeAtSchedule = &resume
+		pauseBecameManual = true
 	}
 	framesMu.Unlock()
+	if pauseBecameManual {
+		mode := manualPauseUntilResumed
+		if err := setManualPause(frameID, &mode); err != nil {
+			frLogger().Warn("failed to store a pause", "frame_id", frameID, "error", err)
+		}
+	}
 
 	// Remove old jobs and schedule new ones
 	removeJobsForFrame(oldFrame.FrameID)
@@ -297,6 +353,15 @@ func PauseFrame(frameID int64, resumeAtSchedule *bool) error {
 		return fmt.Errorf("frame %d not found", frameID)
 	}
 
+	// Stored first, so a pause that could not be stored is not reported as set.
+	mode := manualPauseUntilResumed
+	if resumeAtSchedule != nil && *resumeAtSchedule {
+		mode = manualPauseUntilSchedule
+	}
+	if err := setManualPause(frameID, &mode); err != nil {
+		return err
+	}
+
 	framesMu.Lock()
 	state, ok := frameStates[frameID]
 	if !ok {
@@ -321,6 +386,10 @@ func ResumeFrame(frameID int64) error {
 	}
 	if frame == nil {
 		return fmt.Errorf("frame %d not found", frameID)
+	}
+
+	if err := setManualPause(frameID, nil); err != nil {
+		return err
 	}
 
 	framesMu.Lock()
@@ -423,17 +492,25 @@ func SetAutoPause(frameID int64, paused bool) error {
 		return fmt.Errorf("frame state not found for frame %d", frameID)
 	}
 	state.AutoPause.Paused = paused
+	clearedManual := false
 	if !paused {
 		state.AutoPause.PauseEndTime = nil
 		// If auto-resuming and currently manually paused with resumeAtSchedule, clear the manual pause
 		if state.ManualPause.Paused && state.ManualPause.ResumeAtSchedule != nil && *state.ManualPause.ResumeAtSchedule {
 			state.ManualPause.Paused = false
 			state.ManualPause.ResumeAtSchedule = nil
+			clearedManual = true
 		}
 	}
 	// Determine if frame is still paused after state changes
 	stillPaused := state.AutoPause.Paused || state.ManualPause.Paused
 	framesMu.Unlock()
+
+	if clearedManual {
+		if err := setManualPause(frameID, nil); err != nil {
+			frLogger().Warn("failed to clear an ended pause", "frame_id", frameID, "error", err)
+		}
+	}
 
 	if paused {
 		notifySSE(frameID, "pause")
