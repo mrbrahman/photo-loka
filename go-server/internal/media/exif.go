@@ -76,6 +76,11 @@ type ExifData struct {
 	CaptureTzName           *string                `json:"capture_tz_name"`
 	ExifDatetimeOriginalRef *string
 	ExifCreateDateRef       *string
+
+	// UTCFallback is true for a video whose capture time was a naive timestamp
+	// (interpreted as UTC) with no GPS timezone to localize it. It marks the
+	// value as a UTC guess that ApplyUTCOffset may replace with a better offset.
+	UTCFallback bool `json:"-"`
 }
 
 // CaptureDateTime holds parsed date/time components from EXIF.
@@ -272,6 +277,15 @@ func ExtractMetadata(filePath string) (*ExifData, error) {
 			iso := dt.ToISO()
 			data.CapturedAt = &iso
 			data.CaptureDateTime = toCaptureDateTime(dt)
+		}
+	}
+
+	// A naive video timestamp with no GPS timezone is only a UTC guess. Flag it
+	// so the indexer can try to borrow a UTC offset from nearby photos taken by
+	// the same camera (see ApplyUTCOffset).
+	if isVideo && (geoTZ == nil || *geoTZ == "") && captureSrc != nil {
+		if dt, ok := utils.ParseExifDate(*captureSrc); ok && dt.TzOffsetMinutes == nil {
+			data.UTCFallback = true
 		}
 	}
 
@@ -502,6 +516,40 @@ func extractFaceNames(raw map[string]interface{}) []string {
 	}
 
 	return faces
+}
+
+// ApplyUTCOffset re-expresses a UTC-fallback video's capture time in a fixed
+// UTC offset (minutes east of UTC) borrowed from another source, such as a
+// nearby photo from the same camera. The instant is unchanged; the local
+// wall-clock, captured_at, capture_tz_offset and album_date follow the offset.
+// capture_tz_name is cleared because only the offset is known, not a zone. It
+// is a no-op unless UTCFallback is set.
+func (d *ExifData) ApplyUTCOffset(offsetMinutes int) {
+	if !d.UTCFallback {
+		return
+	}
+	loc := time.FixedZone("", offsetMinutes*60)
+	conv := func(s *string) *string {
+		if s == nil {
+			return nil
+		}
+		dt, ok := utils.ParseExifDate(*s)
+		if !ok {
+			return s
+		}
+		iso := dt.In(loc).ToISO()
+		return &iso
+	}
+	d.CapturedAt = conv(d.CapturedAt)
+	d.ExifDatetimeOriginalRef = conv(d.ExifDatetimeOriginalRef)
+	d.ExifCreateDateRef = conv(d.ExifCreateDateRef)
+	if d.CapturedAt != nil {
+		if dt, ok := utils.ParseExifDate(*d.CapturedAt); ok {
+			d.CaptureDateTime = toCaptureDateTime(dt)
+		}
+	}
+	d.CaptureTzName = nil
+	d.UTCFallback = false
 }
 
 // refVideoDateISO renders the first present field (searched in order) as an

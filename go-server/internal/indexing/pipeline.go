@@ -23,6 +23,11 @@ import (
 // Signature: (collection, sourceFile, existingUUID, inPlace).
 var SubmitEntry func(collection *collections.Collection, sourceFile, existingUUID string, inPlace bool)
 
+// SubmitEntryMany is SubmitEntry for a list of new files from one collection
+// (existingUUID empty). The pipeline enqueues them atomically so queue priority
+// ordering holds across the whole list; see pipeline.submitEntryMany.
+var SubmitEntryMany func(collection *collections.Collection, sourceFiles []string, inPlace bool)
+
 // SubmitRefresh routes a metadata-only re-extract (RefreshMetadata) through the
 // pipeline, injected by the pipeline package at startup. Metadata refresh is
 // not part of the media data flow (it does not re-place the file), so it has
@@ -53,6 +58,15 @@ func submit(collection *collections.Collection, sourceFile, existingUUID string,
 		return
 	}
 	SubmitEntry(collection, sourceFile, existingUUID, inPlace)
+}
+
+// submitMany hands a list of new files to the pipeline entry stage in one step.
+func submitMany(collection *collections.Collection, sourceFiles []string, inPlace bool) {
+	if SubmitEntryMany == nil {
+		idxLogger().Error("pipeline SubmitEntryMany not wired; dropping files", "count", len(sourceFiles))
+		return
+	}
+	SubmitEntryMany(collection, sourceFiles, inPlace)
 }
 
 // submitRefresh routes a metadata-only refresh through the pipeline.
@@ -111,6 +125,10 @@ func BringToCollection(collection *collections.Collection, sourceFile string, ex
 	if err != nil {
 		return nil, fmt.Errorf("extracting metadata from %s: %w", sourceFile, err)
 	}
+
+	// A no-GPS video's time is only a UTC guess; borrow the offset of a nearby
+	// photo from the same camera so it lands in the right local album.
+	ApplyNeighborOffset(exifData)
 
 	// Audio fallback: audio files typically lack EXIF date fields.
 	// For intake audio files, use file_modified_at for folder placement.
@@ -245,6 +263,7 @@ func RefreshMetadata(uuid string, filename string) error {
 	if err != nil {
 		return fmt.Errorf("extracting metadata for refresh of %s: %w", uuid, err)
 	}
+	ApplyNeighborOffset(exifData)
 
 	// Derive capture date/time fields
 	var captureDate, captureTime, captureTzOffset string

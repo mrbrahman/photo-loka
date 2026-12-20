@@ -487,3 +487,31 @@ func equal(a, b []string) bool {
 	}
 	return true
 }
+
+// Videos are queued at Low priority so photos submitted with them are placed
+// (and their rows committed) first; see entryPriority.
+func TestSubmitEntryMany_VideosGoLow(t *testing.T) {
+	p := testPipeline(t, nopFuncs(), ungatedConfig())
+	p.entry.Queue.Pause()
+
+	files := []string{"/src/a.MOV", "/src/b.jpg", "/src/c.mp4", "/src/d.heic"}
+	p.submitEntryMany(&collections.Collection{}, files, false)
+
+	high, normal, low := p.entry.Queue.QueueSizes()
+	if high != 0 || normal != 2 || low != 2 {
+		t.Errorf("queue sizes high/normal/low = %d/%d/%d, want 0/2/2", high, normal, low)
+	}
+}
+
+func TestSubmitEntry_VideoGoesLow(t *testing.T) {
+	p := testPipeline(t, nopFuncs(), ungatedConfig())
+	p.entry.Queue.Pause()
+
+	p.submitEntry(&collections.Collection{}, "/src/a.mp4", "", false)
+	p.submitEntry(&collections.Collection{}, "/src/a.jpg", "", false)
+
+	_, normal, low := p.entry.Queue.QueueSizes()
+	if normal != 1 || low != 1 {
+		t.Errorf("queue sizes normal/low = %d/%d, want 1/1", normal, low)
+	}
+}

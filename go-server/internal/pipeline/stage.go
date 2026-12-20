@@ -13,6 +13,7 @@ import (
 // state (for gating and status), install the gate hooks, and admin control.
 type Queue interface {
 	Enqueue(task queue.Task)
+	EnqueueMany(tasks []queue.Task)
 	GetStatus() queue.Status
 	QueueSizes() (high, normal, low int)
 	GetErrors() []queue.Error

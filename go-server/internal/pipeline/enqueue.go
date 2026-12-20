@@ -18,6 +18,12 @@ import (
 // branches never share mutable item state. The orchestrator always forwards at
 // Normal; the priority parameter lets the same path serve the standalone API.
 func (p *Pipeline) enqueueItem(stage *node, item *PipelineItem, priority queue.Priority) {
+	stage.Queue.Enqueue(p.buildTask(stage, item, priority))
+}
+
+// buildTask builds (without enqueuing) the queue task for one stage's work on
+// an item. It lets callers add many tasks in one atomic EnqueueMany.
+func (p *Pipeline) buildTask(stage *node, item *PipelineItem, priority queue.Priority) queue.Task {
 	hint := item.hint()
 	st := stage
 	it := item
@@ -29,7 +35,7 @@ func (p *Pipeline) enqueueItem(stage *node, item *PipelineItem, priority queue.P
 		desc = st.Name + ":" + it.SourceFile
 	}
 
-	st.Queue.Enqueue(queue.Task{
+	return queue.Task{
 		Priority:    priority,
 		Description: desc,
 		Fn: func() error {
@@ -45,7 +51,7 @@ func (p *Pipeline) enqueueItem(stage *node, item *PipelineItem, priority queue.P
 			}
 			return nil
 		},
-	})
+	}
 }
 
 // routeDownstreams filters a node's candidate downstreams (from the pipeline's

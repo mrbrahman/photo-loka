@@ -135,8 +135,12 @@ rendered via `TzOffsetString()` and intentionally stays `+00:00` for UTC.
      instant into that IANA zone via `In(time.LoadLocation(zone))`, so
      `captured_at`, `capture_*`, and (critically) `album_date` reflect the
      **local capture date/time**.
-   - Otherwise keep it UTC: `captured_at`/`exif_*_ref` render as `...Z`,
-     `capture_tz_offset = "+00:00"`, `capture_tz_name = "UTC"`.
+   - Otherwise (no own offset, no GPS zone) the value is a UTC guess and the
+     video is flagged `UTCFallback`. The indexer then tries to borrow an offset
+     from a nearby photo (see
+     [No-GPS videos](#no-gps-videos-borrow-an-offset-from-nearby-photos)).
+   - If that finds nothing, keep it UTC: `captured_at`/`exif_*_ref` render as
+     `...Z`, `capture_tz_offset = "+00:00"`, `capture_tz_name = "UTC"`.
    - A video that already carries an explicit offset, and all still-images, are
      left untouched.
 
@@ -160,10 +164,41 @@ faster choice.
 - **GPS video** -> wall-clock is the capture-local time -> `album_date` is the
   local date (verified with a Bengaluru video: UTC `16:25` -> IST `21:55+05:30`,
   and a US video: UTC `12:14` -> EDT `08:14-04:00`).
-- **No-GPS video** -> no zone knowable -> UTC wall-clock is used, because assuming the
-  server's local zone would be wrong for travel videos.
+- **No-GPS video** -> the offset of a nearby same-camera photo is used if there
+  is one (next section); otherwise the UTC wall-clock is used, because assuming
+  the server's local zone would be wrong for travel videos.
 - Cross-midnight correctness is covered by unit tests (UTC `02:00` on the 3rd ->
   local `22:00` on the 2nd in EDT).
+
+### No-GPS videos: borrow an offset from nearby photos
+
+Photos carry `OffsetTimeOriginal` even without GPS, so a camera's photos can
+tell us the local offset a no-GPS video was shot in. For a `UTCFallback` video
+(`ApplyNeighborOffset` in package `indexing`, run by both the entry stage and a
+metadata refresh):
+
+1. Find the image with the same `make` and `model` whose capture instant is
+   closest to the video's, within `neighborWindow` (1 hour either side), that
+   has a recorded `capture_tz_offset`. The window is short on purpose: a longer
+   one could span a flight or border crossing.
+2. If found, re-express the video's instant in that offset
+   (`ExifData.ApplyUTCOffset`). `captured_at`, `capture_*`, `exif_*_ref` and
+   `album_date` follow it. Only the offset is known, not a zone, so
+   `capture_tz_name` is left empty (the UI then shows `GMT+05:30` rather than an
+   abbreviation).
+3. If not found (or the video has no make/model), keep UTC as before.
+
+Order of evidence for a video: its own offset, then GPS timezone, then a
+neighbouring photo, then UTC.
+
+The lookup reads the DB, so the neighbouring photos must be committed first. The
+pipeline therefore enqueues videos at Low priority on the entry stage and
+intake submits a whole scan atomically (see `indexing-pipeline.md`). Photos
+already in the library are found regardless. A video dropped in alone by the
+folder watcher uses only what is already indexed.
+
+Videos indexed before this existed are not corrected automatically; a one-off
+script can recompute them.
 
 ## Tests
 

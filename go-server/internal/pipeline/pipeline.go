@@ -17,6 +17,7 @@ import (
 	"photo-loka/internal/database"
 	"photo-loka/internal/geo"
 	"photo-loka/internal/indexing"
+	"photo-loka/internal/media"
 	"photo-loka/internal/queue"
 )
 
@@ -91,6 +92,7 @@ func Init() *Pipeline {
 	// Inject indexing package hooks (function-var indirection avoids an import
 	// cycle: pipeline imports indexing, not vice versa).
 	indexing.SubmitEntry = p.submitEntry
+	indexing.SubmitEntryMany = p.submitEntryMany
 	indexing.SubmitRefresh = p.submitRefresh
 	indexing.PipelineStatus = p.legacyStatus
 	indexing.PipelinePause = p.PauseAll
@@ -528,22 +530,50 @@ func (p *Pipeline) aggregateErrors() interface{} {
 	return all
 }
 
-// submitEntry is the indexing.SubmitEntry hook: build a fresh item and enqueue
-// it at the entry stage with Normal priority (orchestrator always uses Normal).
-func (p *Pipeline) submitEntry(collection *collections.Collection, sourceFile, existingUUID string, inPlace bool) {
-	// Record this new item's collection into the current batch (opens a batch if
-	// none is open). Pure refreshes (submitRefresh) and standalone stage runs do
-	// not call this, so they never open a "new items" batch.
+// entryPriority is the entry-stage priority for a new file. Videos go to Low so
+// every photo queued alongside them is placed and committed first: a video with
+// no GPS borrows its UTC offset from nearby photos of the same camera, which
+// must already be in the DB (see indexing.applyNeighborOffset).
+func entryPriority(sourceFile string) queue.Priority {
+	if media.IsVideoExt(sourceFile) {
+		return queue.Low
+	}
+	return queue.Normal
+}
+
+// newEntryItem builds a fresh entry item and records its collection in the
+// current batch (opening one if none is open). Pure refreshes (submitRefresh)
+// and standalone stage runs do not come through here, so they never open a
+// "new items" batch.
+func (p *Pipeline) newEntryItem(collection *collections.Collection, sourceFile, existingUUID string, inPlace bool) *PipelineItem {
 	if p.batch != nil && collection != nil {
 		p.batch.noteEntry(collection.CollectionID)
 	}
-	item := &PipelineItem{
+	return &PipelineItem{
 		Collection:   collection,
 		SourceFile:   sourceFile,
 		ExistingUUID: existingUUID,
 		InPlace:      inPlace,
 	}
-	p.enqueueItem(p.entry, item, queue.Normal)
+}
+
+// submitEntry is the indexing.SubmitEntry hook: build a fresh item and enqueue
+// it at the entry stage (Low for videos, Normal otherwise; see entryPriority).
+func (p *Pipeline) submitEntry(collection *collections.Collection, sourceFile, existingUUID string, inPlace bool) {
+	item := p.newEntryItem(collection, sourceFile, existingUUID, inPlace)
+	p.enqueueItem(p.entry, item, entryPriority(sourceFile))
+}
+
+// submitEntryMany is the indexing.SubmitEntryMany hook: enqueue many new files
+// at the entry stage in one atomic step, so the dispatcher never sees a video
+// before the photos submitted with it.
+func (p *Pipeline) submitEntryMany(collection *collections.Collection, sourceFiles []string, inPlace bool) {
+	tasks := make([]queue.Task, 0, len(sourceFiles))
+	for _, f := range sourceFiles {
+		item := p.newEntryItem(collection, f, "", inPlace)
+		tasks = append(tasks, p.buildTask(p.entry, item, entryPriority(f)))
+	}
+	p.entry.Queue.EnqueueMany(tasks)
 }
 
 // submitStage enqueues a single uuid at the named stage through the ROUTED path

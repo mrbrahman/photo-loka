@@ -118,9 +118,9 @@ func enqueueIntakeFiles(collection *collections.Collection, dir string, staleDay
 		return fmt.Errorf("finding pending files in %s: %w", dir, err)
 	}
 
-	for _, file := range files {
-		submit(collection, file, "", false)
-	}
+	// One atomic submit, so videos (Low priority) cannot be dispatched before
+	// the photos found in the same scan.
+	submitMany(collection, files, false)
 
 	idxLogger().Info("intake indexing started",
 		"collection_id", collection.CollectionID,

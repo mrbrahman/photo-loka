@@ -185,8 +185,7 @@ func refreshThumbs(c *gin.Context) {
 	}
 
 	// Determine if video or image based on extension
-	ext := filepath.Ext(filename)
-	isVideo := isVideoExtension(ext)
+	isVideo := media.IsVideoExt(filename)
 
 	// TODO: When individual queues are implemented for each pipeline step,
 	// this should go through the thumbnail queue instead of a raw goroutine.
@@ -411,16 +410,6 @@ func permanentlyDeleteItems(uuids []string) []string {
 	}
 
 	return errs
-}
-
-// isVideoExtension checks if a file extension belongs to a video format.
-func isVideoExtension(ext string) bool {
-	switch ext {
-	case ".mp4", ".mov", ".avi", ".mkv", ".wmv", ".flv", ".webm", ".m4v", ".3gp",
-		".MP4", ".MOV", ".AVI", ".MKV", ".WMV", ".FLV", ".WEBM", ".M4V", ".3GP":
-		return true
-	}
-	return false
 }
 
 // moveItemsRequest is the request body for moving items to a different album.

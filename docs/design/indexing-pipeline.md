@@ -97,7 +97,12 @@ the item so the router (and downstream stages) see them.
 
 Routing rules:
 
-- An item always enters at `bring-to-collection`.
+- An item always enters at `bring-to-collection`. Files whose extension is a
+  video go in at Low priority and everything else at Normal, so the photos
+  submitted with a video are placed and committed before it. A video with no GPS
+  uses that to borrow a timezone offset from nearby photos (see
+  [datetime-handling](datetime-handling.md)). Intake submits a whole scan in
+  one atomic enqueue so a video that happens to be listed first still waits.
 - It then fans out to `geo-cache` (if it has GPS) and to a media-type branch:
   - **Video:** `generate-video-thumbnail` and `video-compression` both run (the
     two ffmpeg stages are independent). `generate-video-thumbnail` then feeds

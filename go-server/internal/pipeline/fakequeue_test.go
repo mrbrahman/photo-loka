@@ -117,6 +117,12 @@ func (f *fakeQueue) Enqueue(task queue.Task) {
 	f.mu.Unlock()
 }
 
+func (f *fakeQueue) EnqueueMany(tasks []queue.Task) {
+	f.mu.Lock()
+	f.enqueued = append(f.enqueued, tasks...)
+	f.mu.Unlock()
+}
+
 func (f *fakeQueue) GetStatus() queue.Status {
 	f.mu.Lock()
 	defer f.mu.Unlock()
